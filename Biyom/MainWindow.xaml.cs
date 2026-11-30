@@ -33,17 +33,20 @@ public partial class MainWindow : Window
         try { preferences = DownloadPreferences.Load(preferencesPath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         { DownloadStorage.Log(null, ex, "preferences-load"); }
+        preferences.Language = Localization.Normalize(preferences.Language ?? Localization.InstalledLanguage());
+        Localization.Use(preferences.Language);
         ((App)Application.Current).SetTheme(preferences.Theme);
         InitializeComponent();
+        AppVersion.Text = WindowsUpdates.InstalledText;
         marqueeTimer.Tick += (_, _) => ScrollMarquee();
         var icons = (FileIconConverter)FindResource("FileIcon");
         foreach (string category in DownloadPreferences.Categories)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal };
             label.Children.Add(new Image { Source = icons.Icon(category), Width = 22, Height = 22, Margin = new Thickness(0, 0, 7, 0) });
-            label.Children.Add(new TextBlock { Text = category, VerticalAlignment = VerticalAlignment.Center });
+            label.Children.Add(new TextBlock { Text = T(category), VerticalAlignment = VerticalAlignment.Center });
             var item = new ListBoxItem { Tag = category, Content = label };
-            System.Windows.Automation.AutomationProperties.SetName(item, category);
+            System.Windows.Automation.AutomationProperties.SetName(item, T(category));
             Categories.Items.Add(item);
         }
         engine.ConfigureLimits(preferences.Network);
@@ -53,6 +56,7 @@ public partial class MainWindow : Window
             (QueueSelected is null || j.QueueName == QueueSelected) &&
             (fileCategory is null || j.DisplayCategory == fileCategory) &&
             (search.Length == 0 || j.FileName.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+             T(j.DisplayCategory).Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
              j.DisplayCategory.Contains(search, StringComparison.CurrentCultureIgnoreCase)) && (filter switch
         {
             "Devam edenler" => j.Status is "Kuyrukta" or "İndiriliyor" or "Bağlanıyor" or "Yeniden denenecek",
@@ -100,7 +104,7 @@ public partial class MainWindow : Window
                 jobs.Add(j);
             }
         }
-        catch (Exception ex) { MessageBox.Show("Önceki liste okunamadı. Liste dosyası korunuyor.\n" + ex.Message, "Biyom"); stateWritable = false; }
+        catch (Exception ex) { MessageBox.Show(T("Önceki liste okunamadı. Liste dosyası korunuyor.") + "\n" + ex.Message, "Biyom"); stateWritable = false; }
     }
     private static string DefaultFolder
     {
@@ -118,7 +122,7 @@ public partial class MainWindow : Window
     {
         try { if (stateWritable) PersistJobList(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { Footer.Text = "İndirme listesi kaydedilemedi."; DownloadStorage.Log(null, ex, "list-save"); }
+        { Footer.Text = T("İndirme listesi kaydedilemedi."); DownloadStorage.Log(null, ex, "list-save"); }
     }
 
     private void PersistJobList()
@@ -180,7 +184,7 @@ public partial class MainWindow : Window
             {
                 jobs.Remove(job);
                 DownloadStorage.Log(job, ex, "list-save");
-                var message = "İndirme kaydedilemedi.";
+                var message = T("İndirme kaydedilemedi.");
                 if (request is null) MessageBox.Show(this, message, "Biyom");
                 return new(false, message);
             }
@@ -264,13 +268,13 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             j.Status = cts.IsCancellationRequested ? "Duraklatıldı" : "Hata";
-            if (!cts.IsCancellationRequested) j.Error = "Sunucu 45 saniye boyunca yanıt vermedi. Devam Et ile yeniden deneyin.";
+            if (!cts.IsCancellationRequested) j.Error = T("Sunucu 45 saniye boyunca yanıt vermedi. Devam Et ile yeniden deneyin.");
         }
         catch (Exception ex)
         {
             j.Status = "Hata";
             j.Error = ex is System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized }
-                ? "Bağlantı veya oturum süresi dolmuş olabilir. Bağlantıyı Yenile seçeneğini kullanabilirsiniz." : ex.Message;
+                ? T("Bağlantı veya oturum süresi dolmuş olabilir. Bağlantıyı Yenile seçeneğini kullanabilirsiniz.") : ex.Message;
             DownloadStorage.Log(j, ex, j.UsesMediaTool ? "media" : "http");
         }
         finally
@@ -364,14 +368,15 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             j.Status = "Hata";
-            j.Error = "Geçici indirme dosyaları silinemedi.";
+            j.Error = T("Geçici indirme dosyaları silinemedi.");
             DownloadStorage.Log(j, ex, "discard");
         }
     }
     private void Category_Changed(object sender, SelectionChangedEventArgs e)
     {
-        fileCategory = (Categories.SelectedItem as ListBoxItem)?.Tag as string;
-        filter = fileCategory ?? (Categories.SelectedItem as ListBoxItem)?.Content as string ?? "Tüm indirmeler";
+        string? tag = (Categories.SelectedItem as ListBoxItem)?.Tag as string;
+        fileCategory = tag is not null && DownloadPreferences.Categories.Contains(tag) ? tag : null;
+        filter = tag ?? "Tüm indirmeler";
         if (ready) UpdateView();
     }
     private void Search_Changed(object sender, TextChangedEventArgs e)
@@ -389,11 +394,11 @@ public partial class MainWindow : Window
     private void Details()
     {
         int count = Downloads.SelectedItems.Count;
-        DetailName.Text = count > 1 ? $"{count} indirme seçildi" : Selected?.FileName ?? "Bir indirme seçin";
-        DetailUrl.Text = count > 1 ? "" : Selected is { } j ? $"{j.ReceivedText} / {j.SizeText}   •   {j.Url}" : "Başlamak için Bağlantı Ekle düğmesini kullanın.";
+        DetailName.Text = count > 1 ? F("{0} indirme seçildi", count) : Selected?.FileName ?? T("Bir indirme seçin");
+        DetailUrl.Text = count > 1 ? "" : Selected is { } j ? $"{j.ReceivedText} / {T(j.SizeText)}   •   {j.Url}" : T("Başlamak için Bağlantı Ekle düğmesini kullanın.");
         DetailMessage.Text = count > 1 ? "" : Selected is { } selected && selected.Id == renewalTarget
-            ? "Tarayıcıda yeni dosya bağlantısına sağ tıklayıp Biyom'a yenileme bağlantısı gönderin."
-            : Selected?.Error ?? "";
+            ? T("Tarayıcıda yeni dosya bağlantısına sağ tıklayıp Biyom'a yenileme bağlantısı gönderin.")
+            : T(Selected?.Error ?? "");
         RefreshSelectionActions();
     }
     private void UpdateView()
@@ -411,10 +416,11 @@ public partial class MainWindow : Window
             }
             finally { updatingSelection = false; }
         }
-        LimitLabel.Text = $"HTTP / HTTPS  •  En fazla {preferences.Limit} indirme";
-        ViewTitle.Text = filter;
-        CountLabel.Text = $"{Downloads.Items.Count} dosya";
-        Footer.Text = $"{active.Count} etkin  •  {jobs.Count(j => j.Status is "Kuyrukta" or "Bekletiliyor")} kuyrukta  •  {jobs.Count(j => j.Status == "Tamamlandı")} tamamlandı";
+        LimitLabel.Text = F("HTTP / HTTPS  •  En fazla {0} indirme", preferences.Limit);
+        ViewTitle.Text = T(filter);
+        CountLabel.Text = F("{0} dosya", Downloads.Items.Count);
+        Footer.Text = F("{0} etkin  •  {1} kuyrukta  •  {2} tamamlandı", active.Count,
+            jobs.Count(j => j.Status is "Kuyrukta" or "Bekletiliyor"), jobs.Count(j => j.Status == "Tamamlandı"));
         Details();
     }
     private bool canClose;

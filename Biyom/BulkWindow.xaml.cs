@@ -25,7 +25,7 @@ public partial class BulkWindow : Window
 
     private void Links_Changed(object sender, TextChangedEventArgs e)
     {
-        if (ResultSummary is not null) ResultSummary.Text = "Bağlantı listesi değişti. Listeyi güncelleyin.";
+        if (ResultSummary is not null) ResultSummary.Text = T("Bağlantı listesi değişti. Listeyi güncelleyin.");
         if (LaterButton is not null) LaterButton.IsEnabled = StartButton.IsEnabled = false;
     }
 
@@ -34,18 +34,19 @@ public partial class BulkWindow : Window
     {
         preview = BatchList.Parse(LinkBox.Text);
         Files.ItemsSource = preview.Entries;
-        ResultSummary.Text = $"{preview.Entries.Count} bağlantı · {preview.Duplicate} tekrar · {preview.Invalid} geçersiz · {preview.Overflow} sınır dışında";
+        ResultSummary.Text = F("{0} bağlantı · {1} tekrar · {2} geçersiz · {3} sınır dışında",
+            preview.Entries.Count, preview.Duplicate, preview.Invalid, preview.Overflow);
         LaterButton.IsEnabled = StartButton.IsEnabled = preview.Entries.Count > 0;
     }
 
     private void Import_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "Metin dosyaları (*.txt)|*.txt|Tüm dosyalar (*.*)|*.*" };
+        var dialog = new OpenFileDialog { Filter = T("Metin dosyaları (*.txt)|*.txt|Tüm dosyalar (*.*)|*.*") };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
             if (new FileInfo(dialog.FileName).Length > BatchList.MaximumTextSize)
-                throw new IOException("Metin dosyası 256 KiB sınırını aşıyor.");
+                throw new IOException(T("Metin dosyası 256 KiB sınırını aşıyor."));
             LinkBox.Text = File.ReadAllText(dialog.FileName);
             Preview();
         }
@@ -55,7 +56,7 @@ public partial class BulkWindow : Window
 
     private void Browse_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "Toplu indirme klasörünü seçin" };
+        var dialog = new OpenFolderDialog { Title = T("Toplu indirme klasörünü seçin") };
         if (dialog.ShowDialog(this) == true) FolderBox.Text = dialog.FolderName;
     }
 
@@ -74,9 +75,9 @@ public partial class BulkWindow : Window
     private void Accept(bool start)
     {
         var chosen = preview.Entries.Where(entry => entry.Include).ToArray();
-        if (chosen.Length == 0) { MessageBox.Show(this, "En az bir bağlantı seçin.", Title); return; }
+        if (chosen.Length == 0) { MessageBox.Show(this, T("En az bir bağlantı seçin."), Title); return; }
         if (Folder is { } folder && !Path.IsPathFullyQualified(folder))
-        { MessageBox.Show(this, "Tam bir kayıt klasörü seçin.", Title); return; }
+        { MessageBox.Show(this, T("Tam bir kayıt klasörü seçin."), Title); return; }
         Chosen = chosen;
         StartNow = start;
         DialogResult = true;

@@ -1,5 +1,5 @@
 <Window x:Class="Biyom.ProgressWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Biyom · İndirme ilerlemesi" Icon="Assets/biyom.ico"
+ xmlns:local="clr-namespace:Biyom" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{local:Translate 'Biyom · İndirme ilerlemesi'}" Icon="Assets/biyom.ico"
  Width="652" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
  WindowStyle="None" AllowsTransparency="True" ShowInTaskbar="True" Background="Transparent"
  FontFamily="Segoe UI" FontSize="13" Foreground="{DynamicResource Ink}" UseLayoutRounding="True"
@@ -8,12 +8,12 @@
   <StackPanel Margin="22,15,22,19">
    <DockPanel Margin="0,0,0,15" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-     <Button Content="−" Click="Minimize_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="Simge durumuna küçült"/>
-     <Button Content="×" Click="Close_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="Pencereyi kapat"/>
+     <Button Content="−" Click="Minimize_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="{local:Translate 'Simge durumuna küçült'}"/>
+     <Button Content="×" Click="Close_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="{local:Translate 'Pencereyi kapat'}"/>
     </StackPanel>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
      <Image Source="Assets/biyom.png" Width="31" Height="31" Margin="0,0,9,0"/>
-     <TextBlock Text="{Binding DisplayStatus}" AutomationProperties.AutomationId="TransferStage" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <TextBlock Text="{Binding DisplayStatus, Converter={StaticResource TranslateText}}" AutomationProperties.AutomationId="TransferStage" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </StackPanel>
    </DockPanel>
    <DockPanel Margin="0,0,0,15">
@@ -24,7 +24,7 @@
    </DockPanel>
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="65"/></Grid.ColumnDefinitions>
-    <ProgressBar AutomationProperties.AutomationId="OverallProgress" AutomationProperties.Name="Toplam ilerleme"
+    <ProgressBar AutomationProperties.AutomationId="OverallProgress" AutomationProperties.Name="{local:Translate 'Toplam ilerleme'}"
      Maximum="100" Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}"
      Style="{StaticResource TransferBar}" Height="13"/>
     <TextBlock Grid.Column="1" Text="{Binding ProgressText}" AutomationProperties.AutomationId="OverallProgressText"
@@ -33,30 +33,30 @@
    <Grid Margin="0,10,0,0">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <TextBlock>
-     <Run Text="İndirilen  " Foreground="{DynamicResource Muted}"/><Run Text="{Binding ReceivedText, Mode=OneWay}" FontWeight="SemiBold"/>
+     <Run Text="{local:Translate 'İndirilen  '}" Foreground="{DynamicResource Muted}"/><Run Text="{Binding ReceivedText, Mode=OneWay}" FontWeight="SemiBold"/>
     </TextBlock>
     <TextBlock Grid.Column="1" HorizontalAlignment="Center">
-     <Run Text="Kalan  " Foreground="{DynamicResource Muted}"/><Run Text="{Binding RemainingText, Mode=OneWay}" FontWeight="SemiBold"/>
+     <Run Text="{local:Translate 'Kalan  '}" Foreground="{DynamicResource Muted}"/><Run Text="{Binding RemainingText, Mode=OneWay}" FontWeight="SemiBold"/>
     </TextBlock>
     <TextBlock Grid.Column="2" Text="{Binding SpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
    </Grid>
-   <TextBlock Text="{Binding Error}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
+   <TextBlock Text="{Binding Error, Converter={StaticResource TranslateText}}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Error}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
    </TextBlock>
    <Border Height="1" Background="{DynamicResource Line}" Margin="0,14,0,12"/>
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-     <Button x:Name="PauseButton" AutomationProperties.Name="Durdur" Click="Pause_Click" MinHeight="39" MinWidth="104">
-      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/duraklat.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="Durdur"/></StackPanel>
+     <Button x:Name="PauseButton" AutomationProperties.Name="{local:Translate 'Durdur'}" Click="Pause_Click" MinHeight="39" MinWidth="104">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/duraklat.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="{local:Translate 'Durdur'}"/></StackPanel>
      </Button>
-     <Button x:Name="ResumeButton" AutomationProperties.Name="Devam Et" Click="Resume_Click" MinHeight="39" MinWidth="104" Style="{StaticResource PrimaryButton}" Visibility="Collapsed">
-      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/devam-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="Devam Et"/></StackPanel>
+     <Button x:Name="ResumeButton" AutomationProperties.Name="{local:Translate 'Devam Et'}" Click="Resume_Click" MinHeight="39" MinWidth="104" Style="{StaticResource PrimaryButton}" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/devam-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="{local:Translate 'Devam Et'}"/></StackPanel>
      </Button>
-     <Button x:Name="CancelButton" AutomationProperties.Name="İptal Et" Click="Cancel_Click" MinHeight="39" MinWidth="96" Margin="0">
-      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/iptal-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="İptal Et"/></StackPanel>
+     <Button x:Name="CancelButton" AutomationProperties.Name="{local:Translate 'İptal Et'}" Click="Cancel_Click" MinHeight="39" MinWidth="96" Margin="0">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/iptal-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="{local:Translate 'İptal Et'}"/></StackPanel>
      </Button>
     </StackPanel>
-    <Button x:Name="DetailsButton" Content="Ayrıntıları Gizle" Click="Details_Click" MinHeight="39" MinWidth="132" HorizontalAlignment="Left"/>
+    <Button x:Name="DetailsButton" Content="{local:Translate 'Ayrıntıları Gizle'}" Click="Details_Click" MinHeight="39" MinWidth="132" HorizontalAlignment="Left"/>
    </DockPanel>
    <StackPanel x:Name="Details" Margin="0,13,0,0">
     <TextBlock x:Name="PartSummary" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7"/>
@@ -77,19 +77,19 @@
        </ControlTemplate></Setter.Value></Setter>
       </Style></DataGrid.Resources>
       <DataGrid.Columns>
-       <DataGridTemplateColumn Header="Parça / Akış" Width="120"><DataGridTemplateColumn.CellTemplate>
+       <DataGridTemplateColumn Header="{local:Translate 'Parça / Akış'}" Width="120"><DataGridTemplateColumn.CellTemplate>
         <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/></DataTemplate>
        </DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-       <DataGridTextColumn Header="İndirilen" Binding="{Binding Bytes}" Width="153"/>
-       <DataGridTextColumn Header="Durum" Binding="{Binding Status}" Width="128"/>
-       <DataGridTemplateColumn Header="İlerleme" Width="*"><DataGridTemplateColumn.CellTemplate>
+       <DataGridTextColumn Header="{local:Translate 'İndirilen'}" Binding="{Binding Bytes}" Width="153"/>
+       <DataGridTextColumn Header="{local:Translate 'Durum'}" Binding="{Binding Status, Converter={StaticResource TranslateText}}" Width="128"/>
+       <DataGridTemplateColumn Header="{local:Translate 'İlerleme'}" Width="*"><DataGridTemplateColumn.CellTemplate>
         <DataTemplate><ProgressBar Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}" Height="6" Style="{StaticResource TransferBar}"/></DataTemplate>
        </DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       </DataGrid.Columns>
      </DataGrid>
     </Border>
    </StackPanel>
-   <CheckBox x:Name="ShowCompletionBox" AutomationProperties.AutomationId="ShowDownloadCompletion" Content="İndirme tamamlandı iletişim kutusunu göster"
+   <CheckBox x:Name="ShowCompletionBox" AutomationProperties.AutomationId="ShowDownloadCompletion" Content="{local:Translate 'İndirme tamamlandı iletişim kutusunu göster'}"
     VerticalContentAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,15,0,0"/>
   </StackPanel>
  </Border>

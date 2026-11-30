@@ -19,6 +19,7 @@ internal sealed class DownloadPreferences
     public bool OpenProgressOnStart { get; set; } = true;
     public bool ShowDownloadCompletion { get; set; } = true;
     public ThemePreference Theme { get; set; } = ThemePreference.System;
+    public string? Language { get; set; }
 
     public static string Category(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
     {

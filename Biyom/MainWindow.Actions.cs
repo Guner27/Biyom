@@ -83,7 +83,7 @@ public partial class MainWindow
                     try
                     {
                         if (!string.Equals(path, job.FinalPath, StringComparison.OrdinalIgnoreCase) || !HasRecordedDestination(job))
-                            throw new IOException("Dosyanın kayıt yolu değişti.");
+                            throw new IOException(T("Dosyanın kayıt yolu değişti."));
                         File.Delete(path);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -157,7 +157,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             DownloadStorage.Log(job, ex, "rename");
-            MessageBox.Show(this, ex.Message, "Dosya adı değiştirilemedi");
+            MessageBox.Show(this, ex.Message, T("Dosya adı değiştirilemedi"));
         }
         job.Refresh();
         UpdateView();
@@ -190,7 +190,7 @@ public partial class MainWindow
         if (needsNewSession)
         {
             renewalTarget = job.Id;
-            MessageBox.Show(this, "Tarayıcıda yeni dosya bağlantısına sağ tıklayıp Biyom’a yenileme bağlantısı gönderin.", "Oturumu yenile");
+            MessageBox.Show(this, T("Tarayıcıda yeni dosya bağlantısına sağ tıklayıp Biyom’a yenileme bağlantısı gönderin."), T("Oturumu yenile"));
         }
         Downloads.SelectedItem = job;
         UpdateView();

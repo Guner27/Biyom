@@ -68,7 +68,7 @@ public static class YoutubeDownload
         token.ThrowIfCancellationRequested();
         if (spaceError is not null) throw spaceError;
         if (process.ExitCode != 0)
-            throw new IOException($"Medya indirmesi tamamlanamadı (araç çıkış kodu: {process.ExitCode}).");
+            throw new IOException(F("Medya indirmesi tamamlanamadı (araç çıkış kodu: {0}).", process.ExitCode));
         if (result is null || !result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase) || !File.Exists(result) || new FileInfo(result).Length == 0 ||
                 !string.Equals(Path.GetExtension(result), "." + job.Container, StringComparison.OrdinalIgnoreCase))
@@ -132,7 +132,7 @@ public static class YoutubeDownload
             if (previous is null) job.BeginSpeedMeasurement();
             else job.SampleSpeed();
             if (!job.IsProcessing)
-                SetStage(finished ? label + " alındı" : label + " indiriliyor");
+                SetStage(F(finished ? "{0} alındı" : "{0} indiriliyor", T(label)));
             job.Refresh();
         }
 

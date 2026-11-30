@@ -1,12 +1,20 @@
-﻿param([ValidateSet('All','YtDlp','Ffmpeg')][string]$Tool = 'All', [switch]$Restore)
+﻿param(
+ [ValidateSet('All','YtDlp','Ffmpeg')][string]$Tool = 'All',
+ [switch]$Restore,
+ [string]$AppDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Uygulama'),
+ [switch]$IncludeNode
+)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$root = Split-Path -Parent $PSScriptRoot
-$tools = Join-Path $root 'Uygulama\Araclar'
-$cache = Join-Path $root ('work\youtube-tools-' + [Guid]::NewGuid().ToString('N'))
-if ($Tool -ne 'Ffmpeg' -and !$Restore) {
- if (!(Get-Command node -ErrorAction SilentlyContinue)) { throw 'YouTube için Node.js 22 veya üstü gerekiyor.' }
- $version = & node -p 'process.versions.node'
+$app = [IO.Path]::GetFullPath($AppDirectory)
+$tools = Join-Path $app 'Araclar'
+$cache = Join-Path $app ('youtube-tools-' + [Guid]::NewGuid().ToString('N'))
+$portableNode = Join-Path $tools 'node.exe'
+if ($Tool -ne 'Ffmpeg' -and !$Restore -and !$IncludeNode) {
+ $node = if (Test-Path -LiteralPath $portableNode -PathType Leaf) { $portableNode } else { (Get-Command node -ErrorAction SilentlyContinue).Source }
+ if (!$node) { throw 'YouTube için Node.js 22 veya üstü gerekiyor.' }
+ $version = & $node -p 'process.versions.node'
  if ([int]($version.Split('.')[0]) -lt 22) { throw 'YouTube için Node.js 22 veya üstü gerekiyor.' }
 }
 function Set-ToolFiles([string]$group, [string[]]$files, [string]$source) {
@@ -46,7 +54,9 @@ function Set-ToolFiles([string]$group, [string[]]$files, [string]$source) {
 function Get-Verified([string]$baseUrl,[string]$name,[string]$sumName) {
  $download = Join-Path $cache $name
  Write-Host "İndiriliyor: $name"
- Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri "$baseUrl/$name" -OutFile $download
+ $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+ & $curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 600 --silent --show-error --output $download "$baseUrl/$name"
+ if ($LASTEXITCODE) { throw "Dosya indirilemedi: $name" }
  $sumFile = Join-Path $cache $sumName
  Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri "$baseUrl/$sumName" -OutFile $sumFile
  $expected = $null
@@ -60,6 +70,30 @@ function Get-Verified([string]$baseUrl,[string]$name,[string]$sumName) {
 }
 New-Item -ItemType Directory -Force -Path $tools,$cache | Out-Null
 try {
+ if ($IncludeNode) {
+  $nodeUrl = 'https://nodejs.org/dist/latest-v22.x'
+  $checksums = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri "$nodeUrl/SHASUMS256.txt").Content
+  $archive = [regex]::Match($checksums, 'node-v22\.\d+\.\d+-win-x64\.zip').Value
+  if (!$archive) { throw 'Could not identify the Node.js Windows package.' }
+  $versionName = $archive -replace '^node-(v22\.\d+\.\d+)-win-x64\.zip$', '$1'
+  $zip = Get-Verified "https://nodejs.org/dist/$versionName" $archive 'SHASUMS256.txt'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $nodeDir = Join-Path $cache 'node'
+  New-Item -ItemType Directory -Path $nodeDir | Out-Null
+  $nodeFolder = [IO.Path]::GetFileNameWithoutExtension($archive)
+  $nodeZip = [IO.Compression.ZipFile]::OpenRead($zip)
+  try {
+   foreach ($file in @('node.exe', 'LICENSE')) {
+    $entry = $nodeZip.GetEntry("$nodeFolder/$file")
+    if (!$entry) { throw "Node.js package is missing $file." }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $nodeDir $file))
+   }
+  } finally { $nodeZip.Dispose() }
+  & (Join-Path $nodeDir 'node.exe') --version
+  if ($LASTEXITCODE) { throw 'Could not start the downloaded Node.js runtime.' }
+  Copy-Item -LiteralPath (Join-Path $nodeDir 'LICENSE') -Destination (Join-Path $nodeDir 'node-LICENSE.txt')
+  Set-ToolFiles 'Node' @('node.exe', 'node-LICENSE.txt') $nodeDir
+ }
  if ($Restore) {
   if ($Tool -eq 'All') { throw 'Geri yüklemek için tek bir araç seçin.' }
   $files = if ($Tool -eq 'YtDlp') { @('yt-dlp.exe') } else { @('ffmpeg.exe','ffprobe.exe') }
@@ -83,8 +117,9 @@ try {
   foreach ($name in @('ffmpeg.exe','ffprobe.exe')) {
    $file = Get-ChildItem -LiteralPath $expanded -Filter $name -Recurse -File | Select-Object -First 1
    if (!$file) { throw "FFmpeg paketi içinde $name bulunamadı." }
-   & $file.FullName -version | Select-Object -First 1
+   $versionOutput = & $file.FullName -version
    if ($LASTEXITCODE) { throw "İndirilen $name çalıştırılamadı." }
+   $versionOutput | Select-Object -First 1
    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $binaries $name)
   }
   Get-ChildItem -LiteralPath $expanded -Recurse -File | Where-Object {$_.Extension -notin @('.exe','.dll')} | ForEach-Object {
@@ -96,6 +131,7 @@ try {
   Set-ToolFiles 'Ffmpeg' @('ffmpeg.exe','ffprobe.exe') $binaries
  }
  Set-Content -LiteralPath (Join-Path $tools 'KAYNAKLAR.txt') -Encoding UTF8 -Value @(
+  'Node.js: https://nodejs.org/',
   'yt-dlp: https://github.com/yt-dlp/yt-dlp',
   'FFmpeg build and corresponding sources: https://github.com/yt-dlp/FFmpeg-Builds',
   'FFmpeg: https://ffmpeg.org/',
@@ -104,7 +140,7 @@ try {
  Write-Host 'Medya araçları hazır.'
 }
 finally {
- $expectedParent = [IO.Path]::GetFullPath((Join-Path $root 'work'))
+ $expectedParent = [IO.Path]::GetDirectoryName($cache)
  $resolvedCache = (Resolve-Path -LiteralPath $cache -ErrorAction SilentlyContinue).ProviderPath
  if ($resolvedCache -and [IO.Path]::GetDirectoryName($resolvedCache) -eq $expectedParent -and
      [IO.Path]::GetFileName($resolvedCache) -match '^youtube-tools-[a-f0-9]{32}$') {

@@ -7,7 +7,7 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
 using var output = Console.OpenStandardOutput();
 try
 {
-    if (args.Length == 0 || !ExtensionIdentity.Allows(args[0]))
+    if (!ExtensionIdentity.AllowsHostArguments(args))
         throw new ArgumentException("Bu eklentiye izin verilmiyor.");
     using var input = Console.OpenStandardInput();
     var request = await Protocol.ReadAsync<BrowserRequest>(input, timeout.Token);

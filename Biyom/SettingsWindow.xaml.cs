@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -9,11 +11,30 @@ public partial class SettingsWindow : Window
 {
     private readonly Func<string, bool, Task<string>> maintain;
     private bool working;
+    private readonly CancellationTokenSource updateLifetime = new();
+    private Uri? downloadUpdate;
 
     internal SettingsWindow(DownloadPreferences preferences, string root, Action save, Action tray, Func<string, bool, Task<string>> maintain)
     {
         this.maintain = maintain;
         InitializeComponent();
+        InstalledVersion.Text = F("Yüklü sürüm {0}", WindowsUpdates.InstalledText);
+        LanguageChoice.SelectedValue = preferences.Language;
+        ShowLanguageNotice();
+        LanguageChoice.SelectionChanged += (_, _) =>
+        {
+            if (LanguageChoice.SelectedValue is not string language) return;
+            preferences.Language = language;
+            save();
+            ShowLanguageNotice();
+        };
+        Closed += (_, _) =>
+        {
+            updateLifetime.Cancel();
+            updateLifetime.Dispose();
+        };
+        void ShowLanguageNotice() => LanguageNotice.Visibility =
+            preferences.Language == Localization.Language ? Visibility.Collapsed : Visibility.Visible;
         foreach (var (theme, option) in new[]
         {
             (ThemePreference.Light, LightTheme), (ThemePreference.Dark, DarkTheme), (ThemePreference.System, SystemTheme)
@@ -37,15 +58,15 @@ public partial class SettingsWindow : Window
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             var label = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             label.Children.Add(new Image { Source = icons.Icon(category), Width = 21, Height = 21, Margin = new Thickness(0, 0, 7, 0) });
-            label.Children.Add(new TextBlock { Text = category, VerticalAlignment = VerticalAlignment.Center });
+            label.Children.Add(new TextBlock { Text = T(category), VerticalAlignment = VerticalAlignment.Center });
             var path = new TextBox { IsReadOnly = true, Text = preferences.FolderForCategory(category, root), MinHeight = 33 };
             path.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(nameof(TextBox.Text)) { Source = path });
-            System.Windows.Automation.AutomationProperties.SetName(path, category + " kayıt klasörü");
-            var browse = new Button { Content = "Klasör seç…", Margin = new Thickness(7, 0, 0, 0), Padding = new Thickness(10, 5, 10, 5) };
-            System.Windows.Automation.AutomationProperties.SetName(browse, category + " kayıt klasörünü seç");
+            System.Windows.Automation.AutomationProperties.SetName(path, F("{0} kayıt klasörü", T(category)));
+            var browse = new Button { Content = T("Klasör seç…"), Margin = new Thickness(7, 0, 0, 0), Padding = new Thickness(10, 5, 10, 5) };
+            System.Windows.Automation.AutomationProperties.SetName(browse, F("{0} kayıt klasörünü seç", T(category)));
             browse.Click += (_, _) =>
             {
-                var dialog = new Microsoft.Win32.OpenFolderDialog { Title = category + " kayıt klasörü", InitialDirectory = path.Text };
+                var dialog = new Microsoft.Win32.OpenFolderDialog { Title = F("{0} kayıt klasörü", T(category)), InitialDirectory = path.Text };
                 if (dialog.ShowDialog(this) != true) return;
                 path.Text = dialog.FolderName;
                 preferences.RememberFolder(category, path.Text);
@@ -79,6 +100,47 @@ public partial class SettingsWindow : Window
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        var token = updateLifetime.Token;
+        CheckUpdatesButton.IsEnabled = false;
+        DownloadUpdateButton.Visibility = Visibility.Collapsed;
+        downloadUpdate = null;
+        UpdateStatus.Text = T("Güncellemeler denetleniyor…");
+        try
+        {
+            var release = await WindowsUpdates.CheckAsync(token);
+            if (token.IsCancellationRequested) return;
+            if (release is null) UpdateStatus.Text = T("Güncelleme bilgisi henüz yayımlanmadı.");
+            else if (release.Value.Version <= WindowsUpdates.Installed) UpdateStatus.Text = T("Biyom güncel.");
+            else
+            {
+                downloadUpdate = release.Value.Download;
+                DownloadUpdateButton.Visibility = Visibility.Visible;
+                UpdateStatus.Text = F("{0} sürümü indirilebilir.", release.Value.Version.ToString(3));
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
+        {
+            if (!token.IsCancellationRequested) UpdateStatus.Text = T("Güncellemeler denetlenemedi. Daha sonra yeniden deneyin.");
+        }
+        finally { if (!token.IsCancellationRequested) CheckUpdatesButton.IsEnabled = true; }
+    }
+
+    private void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (downloadUpdate is not null) OpenLink(downloadUpdate);
+    }
+
+    private void BrowserGuide_Click(object sender, RoutedEventArgs e) => OpenLink(WindowsUpdates.BrowserGuide);
+
+    private void OpenLink(Uri uri)
+    {
+        try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception)
+        { MessageBox.Show(this, T("İndirme bağlantısı açılamadı."), "Biyom"); }
+    }
+
     private async Task VersionsAsync()
     {
         var versions = await Task.WhenAll(Version("yt-dlp", "--version"), Version("ffmpeg", "-version"));
@@ -89,7 +151,7 @@ public partial class SettingsWindow : Window
     private static async Task<string> Version(string name, string flag)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "Araclar", name + ".exe");
-        if (!File.Exists(path)) return "Kurulu değil";
+        if (!File.Exists(path)) return T("Kurulu değil");
         try
         {
             var start = new ProcessStartInfo(path, flag) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
@@ -99,12 +161,12 @@ public partial class SettingsWindow : Window
             {
                 string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
                 await process.WaitForExitAsync(timeout.Token);
-                return process.ExitCode == 0 ? output.Split('\n', 2)[0].Trim() : "Sürüm okunamadı";
+                return process.ExitCode == 0 ? output.Split('\n', 2)[0].Trim() : T("Sürüm okunamadı");
             }
-            catch (OperationCanceledException) { if (!process.HasExited) process.Kill(); return "Sürüm okunamadı"; }
+            catch (OperationCanceledException) { if (!process.HasExited) process.Kill(); return T("Sürüm okunamadı"); }
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
-        { return "Sürüm okunamadı"; }
+        { return T("Sürüm okunamadı"); }
     }
 
     private async void Tool_Click(object sender, RoutedEventArgs e)
@@ -112,7 +174,7 @@ public partial class SettingsWindow : Window
         if (working || sender is not Button { Tag: string command }) return;
         var parts = command.Split(':');
         working = true;
-        ToolStatus.Text = "İşlem sürüyor…";
+        ToolStatus.Text = T("İşlem sürüyor…");
         try { ToolStatus.Text = await maintain(parts[0], parts.Length > 1); await VersionsAsync(); }
         finally { working = false; }
     }

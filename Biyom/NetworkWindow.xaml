@@ -1,31 +1,31 @@
-﻿<Window x:Class="Biyom.NetworkWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Hız ve bağlantı sınırları" Width="560" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13"
+﻿<Window x:Class="Biyom.NetworkWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:Biyom" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="{local:Translate 'Hız ve bağlantı sınırları'}" Width="560" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13"
  Style="{StaticResource UtilityWindow}">
  <StackPanel Margin="22">
   <TextBlock x:Name="TargetDescription" TextWrapping="Wrap" Margin="0,0,0,12"/>
-  <TextBlock Text="Toplam hız sınırı (KiB/sn, 0 sınırsız)"/>
+  <TextBlock Text="{local:Translate 'Toplam hız sınırı (KiB/sn, 0 sınırsız)'}"/>
   <TextBox x:Name="SpeedBox" Margin="0,5,0,10"/>
-  <TextBlock x:Name="ConnectionsLabel" Text="Toplam bağlantı sınırı (1–32)"/>
+  <TextBlock x:Name="ConnectionsLabel" Text="{local:Translate 'Toplam bağlantı sınırı (1–32)'}"/>
   <TextBox x:Name="ConnectionsBox" Margin="0,5,0,10"/>
   <StackPanel x:Name="GlobalOptions">
-   <TextBlock Text="Varsayılan site ve dosya bağlantı sınırı (1–32)"/>
+   <TextBlock Text="{local:Translate 'Varsayılan site ve dosya bağlantı sınırı (1–32)'}"/>
    <StackPanel Orientation="Horizontal" Margin="0,5,0,10">
-    <TextBlock Text="Site" VerticalAlignment="Center"/><TextBox x:Name="SiteDefault" Width="55" Margin="7,0,18,0"/>
-    <TextBlock Text="Dosya" VerticalAlignment="Center"/><TextBox x:Name="FileDefault" Width="55" Margin="7,0,0,0"/>
+    <TextBlock Text="{local:Translate 'Site'}" VerticalAlignment="Center"/><TextBox x:Name="SiteDefault" Width="55" Margin="7,0,18,0"/>
+    <TextBlock Text="{local:Translate 'Dosya'}" VerticalAlignment="Center"/><TextBox x:Name="FileDefault" Width="55" Margin="7,0,0,0"/>
    </StackPanel>
-   <TextBlock Text="Site kuralları" FontWeight="SemiBold" Margin="0,8,0,5"/>
+   <TextBlock Text="{local:Translate 'Site kuralları'}" FontWeight="SemiBold" Margin="0,8,0,5"/>
    <ListBox x:Name="SiteList" DisplayMemberPath="Host" Height="80" SelectionChanged="SiteSelected"/>
-   <TextBox x:Name="HostBox" Margin="0,6,0,6" AutomationProperties.Name="Site alan adı"/>
+   <TextBox x:Name="HostBox" Margin="0,6,0,6" AutomationProperties.Name="{local:Translate 'Site alan adı'}"/>
    <StackPanel Orientation="Horizontal">
-    <TextBlock Text="Bağlantı" VerticalAlignment="Center"/><TextBox x:Name="SiteConnections" Width="46" Text="4" Margin="6,0,12,0"/>
-    <TextBlock Text="KiB/sn" VerticalAlignment="Center"/><TextBox x:Name="SiteSpeed" Width="65" Text="0" Margin="6,0,12,0"/>
-    <Button Content="Kuralı Ekle" Click="AddRule_Click"/>
-    <Button Content="Kuralı Kaldır" Click="RemoveRule_Click" Margin="0"/>
+    <TextBlock Text="{local:Translate 'Bağlantı'}" VerticalAlignment="Center"/><TextBox x:Name="SiteConnections" Width="46" Text="4" Margin="6,0,12,0"/>
+    <TextBlock Text="{local:Translate 'KiB/sn'}" VerticalAlignment="Center"/><TextBox x:Name="SiteSpeed" Width="65" Text="0" Margin="6,0,12,0"/>
+    <Button Content="{local:Translate 'Kuralı Ekle'}" Click="AddRule_Click"/>
+    <Button Content="{local:Translate 'Kuralı Kaldır'}" Click="RemoveRule_Click" Margin="0"/>
    </StackPanel>
   </StackPanel>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-   <Button Content="Vazgeç" IsCancel="True"/>
-   <Button Content="Kaydet" IsDefault="True" Click="Save_Click" Margin="0"/>
+   <Button Content="{local:Translate 'Vazgeç'}" IsCancel="True"/>
+   <Button Content="{local:Translate 'Kaydet'}" IsDefault="True" Click="Save_Click" Margin="0"/>
   </StackPanel>
  </StackPanel>
 </Window>

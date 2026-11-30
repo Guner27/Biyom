@@ -22,14 +22,14 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             DownloadStorage.Log(null, ex, "preferences-save");
-            MessageBox.Show(this, "İndirme tercihleri bu oturum için değişti. Ayarlar diske kaydedilemedi.", "Biyom");
+            MessageBox.Show(this, T("İndirme tercihleri bu oturum için değişti. Ayarlar diske kaydedilemedi."), "Biyom");
         }
     }
 
     private void RefreshQueueFilter(string? name = null)
     {
         name ??= QueueSelected;
-        QueueFilter.ItemsSource = new[] { "Tüm kuyruklar" }.Concat(preferences.Queues.Select(queue => queue.Name)).ToList();
+        QueueFilter.ItemsSource = new[] { T("Tüm kuyruklar") }.Concat(preferences.Queues.Select(queue => queue.Name)).ToList();
         QueueFilter.SelectedItem = name;
         if (QueueFilter.SelectedIndex < 0) QueueFilter.SelectedIndex = 0;
     }
@@ -53,7 +53,7 @@ public partial class MainWindow
         if (SingleSelection is not { Status: not "Tamamlandı" } job) return;
         if (job.UsesMediaTool)
         {
-            MessageBox.Show(this, "Bu sınırlar Biyom'un HTTP/HTTPS dosya motoruna uygulanır.", "Biyom");
+            MessageBox.Show(this, T("Bu sınırlar Biyom'un HTTP/HTTPS dosya motoruna uygulanır."), "Biyom");
             return;
         }
         var dialog = new NetworkWindow(preferences.Network, job) { Owner = this };
@@ -110,11 +110,11 @@ public partial class MainWindow
         var panel = new StackPanel { Margin = new Thickness(20) };
         var picker = new ComboBox { ItemsSource = preferences.Queues, DisplayMemberPath = "Name", SelectedValuePath = "Name",
             SelectedValue = chosen[0].QueueName, Margin = new Thickness(0, 8, 0, 15) };
-        var button = new Button { Content = "Taşı", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
+        var button = new Button { Content = T("Taşı"), IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
         panel.Children.Add(new TextBlock { Text = "Hedef kuyruk" });
         panel.Children.Add(picker);
         panel.Children.Add(button);
-        var dialog = new Window { Title = "Kuyruğa taşı", Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        var dialog = new Window { Title = T("Kuyruğa taşı"), Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width = 350, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, Content = panel };
         button.Click += (_, _) => { if (picker.SelectedValue is string) dialog.DialogResult = true; };
         if (dialog.ShowDialog() != true || picker.SelectedValue is not string name) return;
@@ -164,18 +164,18 @@ public partial class MainWindow
     {
         if (Selected is not { } job || !Biyom.Bridge.Protocol.TryFileUri(job.SourcePage, out var page))
         {
-            MessageBox.Show(this, "Bu kaydın tarayıcı kaynak sayfası yok.", "Biyom");
+            MessageBox.Show(this, T("Bu kaydın tarayıcı kaynak sayfası yok."), "Biyom");
             return;
         }
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page!.AbsoluteUri) { UseShellExecute = true }); }
         catch (System.ComponentModel.Win32Exception ex)
-        { DownloadStorage.Log(job, ex, "open-source"); MessageBox.Show(this, "Kaynak sayfa açılamadı.", "Biyom"); }
+        { DownloadStorage.Log(job, ex, "open-source"); MessageBox.Show(this, T("Kaynak sayfa açılamadı."), "Biyom"); }
     }
     private void ArmRenew_Click(object sender, RoutedEventArgs e)
     {
         if (!CanRenew(Selected))
         {
-            MessageBox.Show(this, "Bağlantıyı yenilemek için önce indirmeyi duraklatın.", "Biyom");
+            MessageBox.Show(this, T("Bağlantıyı yenilemek için önce indirmeyi duraklatın."), "Biyom");
             return;
         }
         renewalTarget = Selected!.Id;
@@ -186,14 +186,14 @@ public partial class MainWindow
     {
         if (Selected is not { } job || !CanRenew(job))
         {
-            MessageBox.Show(this, "Bağlantıyı yenilemek için önce indirmeyi duraklatın.", "Biyom");
+            MessageBox.Show(this, T("Bağlantıyı yenilemek için önce indirmeyi duraklatın."), "Biyom");
             return;
         }
         var dialog = new AddWindow(engine, preferences, DefaultFolder, job.QueueName, replacement: true) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var result = await RenewAsync(job, dialog.Address, "", timeout.Token);
-        if (!result.Ok && !closing) MessageBox.Show(this, result.Message, "Bağlantıyı yenile");
+        if (!result.Ok && !closing) MessageBox.Show(this, result.Message, T("Bağlantıyı yenile"));
     }
 
     private async Task<Biyom.Bridge.BridgeReply> RenewAsync(DownloadJob job, string url, string cookie, CancellationToken token, string? sourcePage = null)
@@ -206,8 +206,8 @@ public partial class MainWindow
             if (closing || token.IsCancellationRequested) return new(false, "Bağlantı yenileme iptal edildi.");
             BringToFront();
             if (!replacement.CanPreserve &&
-                MessageBox.Show(this, "Yeni adresin aynı dosyayı verdiği doğrulanamadı. Kaydedilmiş parçalar silinsin ve indirme yeni adresle baştan başlasın mı?",
-                    "Bağlantıyı yenile", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                MessageBox.Show(this, T("Yeni adresin aynı dosyayı verdiği doğrulanamadı. Kaydedilmiş parçalar silinsin ve indirme yeni adresle baştan başlasın mı?"),
+                    T("Bağlantıyı yenile"), MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return new(false, "Mevcut bağlantı ve parçalar korundu.");
             token.ThrowIfCancellationRequested();
             DownloadEngine.ApplyReplacement(job, replacement);

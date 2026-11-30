@@ -1,7 +1,7 @@
 <Window x:Class="Biyom.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
  xmlns:local="clr-namespace:Biyom"
- Title="Biyom · İndirme Yöneticisi" Icon="Assets/biyom.ico"
+ Title="{local:Translate 'Biyom · İndirme Yöneticisi'}" Icon="Assets/biyom.ico"
  Width="1200" Height="765" MinWidth="950" MinHeight="615" WindowStyle="None" Background="{DynamicResource Canvas}"
  Foreground="{DynamicResource Ink}" FontFamily="Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
  <shell:WindowChrome.WindowChrome>
@@ -104,22 +104,22 @@
      <Grid Width="227" Margin="0,0,10,0">
       <TextBox x:Name="SearchBox" TextChanged="Search_Changed" Padding="32,0,10,0" MinHeight="38"
        Background="{DynamicResource HeaderControl}" Foreground="{DynamicResource HeaderInk}" BorderBrush="{DynamicResource HeaderBorder}"
-       AutomationProperties.Name="Dosyalarda ara" ToolTip="Dosya adına veya kategoriye göre ara"/>
+       AutomationProperties.Name="{local:Translate 'Dosyalarda ara'}" ToolTip="{local:Translate 'Dosya adına veya kategoriye göre ara'}"/>
       <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource HeaderMuted}" IsHitTestVisible="False"
        VerticalAlignment="Center" Margin="11,0,0,0"/>
-      <TextBlock IsHitTestVisible="False" Text="Dosyalarda ara" Foreground="{DynamicResource HeaderMuted}" Margin="32,0,0,0" VerticalAlignment="Center">
+      <TextBlock IsHitTestVisible="False" Text="{local:Translate 'Dosyalarda ara'}" Foreground="{DynamicResource HeaderMuted}" Margin="32,0,0,0" VerticalAlignment="Center">
        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
         <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
          <Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
       </TextBlock>
      </Grid>
-     <Button Click="Settings_Click" AutomationProperties.Name="Ayarlar" Background="{DynamicResource HeaderControl}" MinHeight="38"
+     <Button Click="Settings_Click" AutomationProperties.Name="{local:Translate 'Ayarlar'}" Background="{DynamicResource HeaderControl}" MinHeight="38"
       Foreground="{DynamicResource HeaderInk}" BorderBrush="{DynamicResource HeaderBorder}" Margin="0,0,10,0" Padding="10,4">
       <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/ayarlar.png" Width="23" Height="23" Margin="0,0,6,0"/>
-       <TextBlock Text="Ayarlar" VerticalAlignment="Center"/></StackPanel>
+       <TextBlock Text="{local:Translate 'Ayarlar'}" VerticalAlignment="Center"/></StackPanel>
      </Button>
-     <Button Content="&#xE921;" FontFamily="Segoe MDL2 Assets" Click="MinimizeMain_Click" Style="{StaticResource DashboardCaption}" AutomationProperties.Name="Simge durumuna küçült"/>
-     <Button Click="MaximizeMain_Click" AutomationProperties.Name="Büyüt veya geri yükle" FontFamily="Segoe MDL2 Assets">
+     <Button Content="&#xE921;" FontFamily="Segoe MDL2 Assets" Click="MinimizeMain_Click" Style="{StaticResource DashboardCaption}" AutomationProperties.Name="{local:Translate 'Simge durumuna küçült'}"/>
+     <Button Click="MaximizeMain_Click" AutomationProperties.Name="{local:Translate 'Büyüt veya geri yükle'}" FontFamily="Segoe MDL2 Assets">
       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource DashboardCaption}">
        <Setter Property="Content" Value="&#xE922;"/>
        <Style.Triggers><DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
@@ -127,13 +127,13 @@
        </DataTrigger></Style.Triggers>
       </Style></Button.Style>
      </Button>
-     <Button Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" Click="CloseMain_Click" Style="{StaticResource DashboardCaption}" AutomationProperties.Name="Biyom penceresini kapat"/>
+     <Button Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" Click="CloseMain_Click" Style="{StaticResource DashboardCaption}" AutomationProperties.Name="{local:Translate 'Biyom penceresini kapat'}"/>
     </StackPanel>
     <StackPanel Orientation="Horizontal">
      <Image Source="Assets/biyom.png" Width="39" Height="39" Margin="0,0,10,0"/>
      <StackPanel VerticalAlignment="Center">
       <TextBlock Text="Biyom" FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource HeaderInk}"/>
-      <TextBlock Text="Benim İndirme Yöneticim" FontSize="11" Foreground="{DynamicResource HeaderMuted}"/>
+      <TextBlock Text="{local:Translate 'Benim İndirme Yöneticim'}" FontSize="11" Foreground="{DynamicResource HeaderMuted}"/>
      </StackPanel>
     </StackPanel>
    </DockPanel>
@@ -142,12 +142,12 @@
    <Grid.ColumnDefinitions><ColumnDefinition Width="176"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Background="{DynamicResource Surface}" CornerRadius="15" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="9,11">
     <DockPanel>
-     <TextBlock DockPanel.Dock="Bottom" Text="0.8.9" Foreground="{DynamicResource Muted}" FontSize="11" Margin="10,6,0,0"/>
+     <TextBlock DockPanel.Dock="Bottom" x:Name="AppVersion" Foreground="{DynamicResource Muted}" FontSize="11" Margin="10,6,0,0"/>
      <ListBox x:Name="Categories" ItemContainerStyle="{StaticResource NavItem}" SelectionChanged="Category_Changed"
       Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-      <ListBoxItem Content="Tüm indirmeler" IsSelected="True"/><ListBoxItem Content="Devam edenler"/>
-      <ListBoxItem Content="Tamamlananlar"/><ListBoxItem Content="Durdurulanlar"/>
-      <ListBoxItem IsEnabled="False" Content="DOSYA TÜRLERİ" FontSize="10" Foreground="{DynamicResource Muted}" Margin="0,12,0,4"/>
+      <ListBoxItem Content="{local:Translate 'Tüm indirmeler'}" IsSelected="True"/><ListBoxItem Content="{local:Translate 'Devam edenler'}" Tag="Devam edenler"/>
+      <ListBoxItem Content="{local:Translate 'Tamamlananlar'}" Tag="Tamamlananlar"/><ListBoxItem Content="{local:Translate 'Durdurulanlar'}" Tag="Durdurulanlar"/>
+      <ListBoxItem IsEnabled="False" Content="{local:Translate 'DOSYA TÜRLERİ'}" FontSize="10" Foreground="{DynamicResource Muted}" Margin="0,12,0,4"/>
      </ListBox>
     </DockPanel>
    </Border>
@@ -158,58 +158,58 @@
     </Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,12">
      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-      <Button Content="Toplu Ekle" Click="Bulk_Click"/>
-      <Button Click="Add_Click" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Bağlantı Ekle" Margin="0">
+      <Button Content="{local:Translate 'Toplu Ekle'}" Click="Bulk_Click"/>
+      <Button Click="Add_Click" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="{local:Translate 'Bağlantı Ekle'}" Margin="0">
        <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/url-ekle.png" Width="22" Height="22" Margin="0,0,6,0"/>
-        <TextBlock Text="Bağlantı Ekle" VerticalAlignment="Center"/></StackPanel>
+        <TextBlock Text="{local:Translate 'Bağlantı Ekle'}" VerticalAlignment="Center"/></StackPanel>
       </Button>
      </StackPanel>
      <StackPanel>
-      <TextBlock x:Name="ViewTitle" Text="Tüm indirmeler" FontSize="27" FontWeight="SemiBold"/>
-      <TextBlock x:Name="CountLabel" Text="0 dosya" Foreground="{DynamicResource Muted}"/>
+      <TextBlock x:Name="ViewTitle" Text="{local:Translate 'Tüm indirmeler'}" FontSize="27" FontWeight="SemiBold"/>
+      <TextBlock x:Name="CountLabel" Text="{local:Translate '0 dosya'}" Foreground="{DynamicResource Muted}"/>
      </StackPanel>
     </DockPanel>
     <Grid Grid.Row="1" Margin="0,0,0,12">
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="ResumeAction" Click="Resume_Click" ToolTip="Devam Et" AutomationProperties.Name="Devam Et" Style="{StaticResource DashboardAction}">
-       <StackPanel><Image Source="Assets/Actions/devam-et.png" Width="30" Height="30"/><TextBlock Text="Devam" HorizontalAlignment="Center"/></StackPanel>
+      <Button x:Name="ResumeAction" Click="Resume_Click" ToolTip="{local:Translate 'Devam Et'}" AutomationProperties.Name="{local:Translate 'Devam Et'}" Style="{StaticResource DashboardAction}">
+       <StackPanel><Image Source="Assets/Actions/devam-et.png" Width="30" Height="30"/><TextBlock Text="{local:Translate 'Devam'}" HorizontalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="PauseAction" Click="Pause_Click" ToolTip="Duraklat" AutomationProperties.Name="Duraklat" Style="{StaticResource DashboardAction}">
-       <StackPanel><Image Source="Assets/Actions/duraklat.png" Width="30" Height="30"/><TextBlock Text="Duraklat" HorizontalAlignment="Center"/></StackPanel>
+      <Button x:Name="PauseAction" Click="Pause_Click" ToolTip="{local:Translate 'Duraklat'}" AutomationProperties.Name="{local:Translate 'Duraklat'}" Style="{StaticResource DashboardAction}">
+       <StackPanel><Image Source="Assets/Actions/duraklat.png" Width="30" Height="30"/><TextBlock Text="{local:Translate 'Duraklat'}" HorizontalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="CancelAction" Click="Cancel_Click" ToolTip="İptal Et" AutomationProperties.Name="İptal Et" Style="{StaticResource DashboardAction}">
-       <StackPanel><Image Source="Assets/Actions/iptal-et.png" Width="30" Height="30"/><TextBlock Text="İptal" HorizontalAlignment="Center"/></StackPanel>
+      <Button x:Name="CancelAction" Click="Cancel_Click" ToolTip="{local:Translate 'İptal Et'}" AutomationProperties.Name="{local:Translate 'İptal Et'}" Style="{StaticResource DashboardAction}">
+       <StackPanel><Image Source="Assets/Actions/iptal-et.png" Width="30" Height="30"/><TextBlock Text="{local:Translate 'İptal'}" HorizontalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="FolderAction" Click="Folder_Click" ToolTip="Klasörü Aç" AutomationProperties.Name="Klasörü Aç" Style="{StaticResource DashboardAction}">
-       <StackPanel><Image Source="Assets/Actions/klasor-ac.png" Width="30" Height="30"/><TextBlock Text="Klasör" HorizontalAlignment="Center"/></StackPanel>
+      <Button x:Name="FolderAction" Click="Folder_Click" ToolTip="{local:Translate 'Klasörü Aç'}" AutomationProperties.Name="{local:Translate 'Klasörü Aç'}" Style="{StaticResource DashboardAction}">
+       <StackPanel><Image Source="Assets/Actions/klasor-ac.png" Width="30" Height="30"/><TextBlock Text="{local:Translate 'Klasör'}" HorizontalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="RemoveAction" Click="Remove_Click" ToolTip="Listeden Sil (Delete)" AutomationProperties.Name="Listeden Sil" Style="{StaticResource DashboardAction}">
-       <StackPanel><Image Source="Assets/Actions/sil.png" Width="30" Height="30"/><TextBlock Text="Sil" HorizontalAlignment="Center"/></StackPanel>
+      <Button x:Name="RemoveAction" Click="Remove_Click" ToolTip="{local:Translate 'Listeden Sil (Delete)'}" AutomationProperties.Name="{local:Translate 'Listeden Sil'}" Style="{StaticResource DashboardAction}">
+       <StackPanel><Image Source="Assets/Actions/sil.png" Width="30" Height="30"/><TextBlock Text="{local:Translate 'Sil'}" HorizontalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="ProgressAction" Click="ShowProgress_Click" ToolTip="İlerlemeyi aç" AutomationProperties.Name="İlerleme" Style="{StaticResource DashboardAction}">
+      <Button x:Name="ProgressAction" Click="ShowProgress_Click" ToolTip="{local:Translate 'İlerlemeyi aç'}" AutomationProperties.Name="{local:Translate 'İlerleme'}" Style="{StaticResource DashboardAction}">
        <StackPanel>
         <Grid Width="30" Height="30"><StackPanel VerticalAlignment="Center" Margin="5,0">
          <Border Height="3" Background="{StaticResource TransferFill}" CornerRadius="2" Margin="0,0,0,3"/>
          <Border Height="3" Width="14" HorizontalAlignment="Left" Background="{StaticResource TransferFill}" CornerRadius="2" Margin="0,0,0,3"/>
          <Border Height="3" Width="8" HorizontalAlignment="Left" Background="{StaticResource TransferFill}" CornerRadius="2"/>
         </StackPanel></Grid>
-        <TextBlock Text="İlerleme" HorizontalAlignment="Center"/>
+        <TextBlock Text="{local:Translate 'İlerleme'}" HorizontalAlignment="Center"/>
        </StackPanel>
       </Button>
      </StackPanel>
      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
       <Border Background="{DynamicResource Line}" Width="1" Height="29" Margin="2,0,7,0"/>
-      <Button Click="QueueSettings_Click" AutomationProperties.Name="Kuyruk Ayarları" ToolTip="Kuyruk ayarları ve zamanlama"
+      <Button Click="QueueSettings_Click" AutomationProperties.Name="{local:Translate 'Kuyruk Ayarları'}" ToolTip="{local:Translate 'Kuyruk ayarları ve zamanlama'}"
        MinWidth="34" MinHeight="38" Padding="3" Margin="0,0,4,0" Style="{StaticResource DashboardAction}">
        <Image Source="Assets/Actions/zamanlayici.png" Width="26" Height="26"/>
       </Button>
       <ComboBox x:Name="QueueFilter" Width="117" MinHeight="38" Margin="0,0,5,0" Padding="8,0,21,0"
-       SelectionChanged="QueueFilter_Changed" AutomationProperties.Name="Kuyruk filtresi"/>
-      <Button Content="Kuyruğu Başlat" Click="StartQueue_Click" FontSize="12" Padding="7,5" Margin="0,0,5,0"/>
-      <Button Click="StopQueue_Click" AutomationProperties.Name="Kuyruğu Duraklat" FontSize="12" Padding="7,5" Margin="0">
+       SelectionChanged="QueueFilter_Changed" AutomationProperties.Name="{local:Translate 'Kuyruk filtresi'}"/>
+      <Button Content="{local:Translate 'Kuyruğu Başlat'}" Click="StartQueue_Click" FontSize="12" Padding="7,5" Margin="0,0,5,0"/>
+      <Button Click="StopQueue_Click" AutomationProperties.Name="{local:Translate 'Kuyruğu Duraklat'}" FontSize="12" Padding="7,5" Margin="0">
        <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/tumunu-durdur.png" Width="18" Height="18" Margin="0,0,4,0"/>
-        <TextBlock Text="Kuyruğu Duraklat" VerticalAlignment="Center"/></StackPanel>
+        <TextBlock Text="{local:Translate 'Kuyruğu Duraklat'}" VerticalAlignment="Center"/></StackPanel>
       </Button>
      </StackPanel>
     </Grid>
@@ -228,8 +228,8 @@
         <ContextMenu.Resources>
          <Style TargetType="MenuItem" BasedOn="{StaticResource DashboardMenuItem}"/>
         </ContextMenu.Resources>
-        <MenuItem x:Name="MenuOpen" Header="Aç" Tag="&#xE8A7;" Click="OpenFile_Click"/>
-        <MenuItem x:Name="MenuOpenWith" Header="Birlikte Aç" Click="OpenWith_Click">
+        <MenuItem x:Name="MenuOpen" Header="{local:Translate 'Aç'}" Tag="&#xE8A7;" Click="OpenFile_Click"/>
+        <MenuItem x:Name="MenuOpenWith" Header="{local:Translate 'Birlikte Aç'}" Click="OpenWith_Click">
          <MenuItem.Icon>
           <Grid Width="14" Height="14">
            <Border Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -239,32 +239,32 @@
           </Grid>
          </MenuItem.Icon>
         </MenuItem>
-        <MenuItem x:Name="MenuFolder" Header="Klasörü Aç" Click="Folder_Click">
+        <MenuItem x:Name="MenuFolder" Header="{local:Translate 'Klasörü Aç'}" Click="Folder_Click">
          <MenuItem.Icon><Image Source="Assets/Actions/klasor-ac.png" Width="17" Height="17"/></MenuItem.Icon>
         </MenuItem>
-        <MenuItem x:Name="MenuRename" Header="Yeniden Adlandır" Tag="&#xE70F;" Click="Rename_Click"/>
+        <MenuItem x:Name="MenuRename" Header="{local:Translate 'Yeniden Adlandır'}" Tag="&#xE70F;" Click="Rename_Click"/>
         <Separator Style="{StaticResource DashboardMenuSeparator}"/>
-        <MenuItem x:Name="MenuRedownload" Header="Tekrar İndir" Tag="&#xE896;" Click="Redownload_Click"/>
-        <MenuItem x:Name="MenuResume" Header="Devam Et" Tag="&#xE768;" Click="Resume_Click"/>
-        <MenuItem x:Name="MenuPause" Header="Duraklat" Tag="&#xE769;" Click="Pause_Click"/>
-        <MenuItem x:Name="MenuCancel" Header="İptal Et" Tag="&#xE711;" Click="Cancel_Click"/>
+        <MenuItem x:Name="MenuRedownload" Header="{local:Translate 'Tekrar İndir'}" Tag="&#xE896;" Click="Redownload_Click"/>
+        <MenuItem x:Name="MenuResume" Header="{local:Translate 'Devam Et'}" Tag="&#xE768;" Click="Resume_Click"/>
+        <MenuItem x:Name="MenuPause" Header="{local:Translate 'Duraklat'}" Tag="&#xE769;" Click="Pause_Click"/>
+        <MenuItem x:Name="MenuCancel" Header="{local:Translate 'İptal Et'}" Tag="&#xE711;" Click="Cancel_Click"/>
         <Separator Style="{StaticResource DashboardMenuSeparator}"/>
-        <MenuItem x:Name="MenuConnectionGroup" Header="Bağlantı" Tag="&#xE71B;">
-         <MenuItem x:Name="MenuSource" Header="Kaynak sayfayı aç" Tag="&#xE8A7;" Click="OpenSource_Click"/>
-         <MenuItem x:Name="MenuRenew" Header="Bağlantıyı yenile…" Tag="&#xE72C;" Click="Renew_Click"/>
-         <MenuItem x:Name="MenuArmRenew" Header="Tarayıcıdan yeni bağlantı bekle" Tag="&#xE823;" Click="ArmRenew_Click"/>
-         <MenuItem x:Name="MenuNetwork" Header="Bu dosyanın ağ sınırları…" Tag="&#xE713;" Click="FileNetworkSettings_Click"/>
+        <MenuItem x:Name="MenuConnectionGroup" Header="{local:Translate 'Bağlantı'}" Tag="&#xE71B;">
+         <MenuItem x:Name="MenuSource" Header="{local:Translate 'Kaynak sayfayı aç'}" Tag="&#xE8A7;" Click="OpenSource_Click"/>
+         <MenuItem x:Name="MenuRenew" Header="{local:Translate 'Bağlantıyı yenile…'}" Tag="&#xE72C;" Click="Renew_Click"/>
+         <MenuItem x:Name="MenuArmRenew" Header="{local:Translate 'Tarayıcıdan yeni bağlantı bekle'}" Tag="&#xE823;" Click="ArmRenew_Click"/>
+         <MenuItem x:Name="MenuNetwork" Header="{local:Translate 'Bu dosyanın ağ sınırları…'}" Tag="&#xE713;" Click="FileNetworkSettings_Click"/>
         </MenuItem>
-        <MenuItem x:Name="MenuQueueGroup" Header="Kuyruk ve öncelik" Tag="&#xE8FD;">
-         <MenuItem x:Name="MenuQueue" Header="Seçilenleri kuyruğa taşı…" Tag="&#xE8B7;" Click="MoveToQueue_Click"/>
-         <MenuItem x:Name="MenuEarlier" Header="Sırada yukarı taşı" Tag="&#xE74A;" Click="MoveEarlier_Click"/>
-         <MenuItem x:Name="MenuLater" Header="Sırada aşağı taşı" Tag="&#xE74B;" Click="MoveLater_Click"/>
-         <MenuItem x:Name="MenuHigh" Header="Yüksek öncelik" Tag="&#xE735;" Click="HighPriority_Click"/>
-         <MenuItem x:Name="MenuNormal" Header="Normal öncelik" Tag="&#xE73E;" Click="NormalPriority_Click"/>
+        <MenuItem x:Name="MenuQueueGroup" Header="{local:Translate 'Kuyruk ve öncelik'}" Tag="&#xE8FD;">
+         <MenuItem x:Name="MenuQueue" Header="{local:Translate 'Seçilenleri kuyruğa taşı…'}" Tag="&#xE8B7;" Click="MoveToQueue_Click"/>
+         <MenuItem x:Name="MenuEarlier" Header="{local:Translate 'Sırada yukarı taşı'}" Tag="&#xE74A;" Click="MoveEarlier_Click"/>
+         <MenuItem x:Name="MenuLater" Header="{local:Translate 'Sırada aşağı taşı'}" Tag="&#xE74B;" Click="MoveLater_Click"/>
+         <MenuItem x:Name="MenuHigh" Header="{local:Translate 'Yüksek öncelik'}" Tag="&#xE735;" Click="HighPriority_Click"/>
+         <MenuItem x:Name="MenuNormal" Header="{local:Translate 'Normal öncelik'}" Tag="&#xE73E;" Click="NormalPriority_Click"/>
         </MenuItem>
-        <MenuItem x:Name="MenuProgress" Header="İndirme Ayrıntıları" Tag="&#xE946;" Click="ShowProgress_Click"/>
+        <MenuItem x:Name="MenuProgress" Header="{local:Translate 'İndirme Ayrıntıları'}" Tag="&#xE946;" Click="ShowProgress_Click"/>
         <Separator Style="{StaticResource DashboardMenuSeparator}"/>
-        <MenuItem x:Name="MenuRemove" Header="Listeden Sil" Tag="&#xE74D;" Foreground="{DynamicResource DangerInk}" InputGestureText="Delete" Click="Remove_Click"/>
+        <MenuItem x:Name="MenuRemove" Header="{local:Translate 'Listeden Sil'}" Tag="&#xE74D;" Foreground="{DynamicResource DangerInk}" InputGestureText="Delete" Click="Remove_Click"/>
        </ContextMenu>
       </DataGrid.ContextMenu>
       <DataGrid.Resources>
@@ -298,7 +298,7 @@
        </Style>
       </DataGrid.Resources>
       <DataGrid.Columns>
-       <DataGridTemplateColumn Header="Dosya" Width="*" MinWidth="155" SortMemberPath="FileName">
+       <DataGridTemplateColumn Header="{local:Translate 'Dosya'}" Width="*" MinWidth="155" SortMemberPath="FileName">
         <DataGridTemplateColumn.CellTemplate><DataTemplate>
          <DockPanel>
           <local:FileThumbnail DockPanel.Dock="Left" FilePath="{Binding ThumbnailPath}"
@@ -308,21 +308,21 @@
          </DockPanel>
         </DataTemplate></DataGridTemplateColumn.CellTemplate>
        </DataGridTemplateColumn>
-       <DataGridTextColumn Header="Boyut" Binding="{Binding SizeText}" Width="77"/>
-       <DataGridTextColumn Header="Durum" Binding="{Binding DisplayStatus}" Width="142"/>
-       <DataGridTemplateColumn Header="İlerleme" Width="100" SortMemberPath="Percent">
+       <DataGridTextColumn Header="{local:Translate 'Boyut'}" Binding="{Binding SizeText}" Width="77"/>
+       <DataGridTextColumn Header="{local:Translate 'Durum'}" Binding="{Binding DisplayStatus, Converter={StaticResource TranslateText}}" Width="142"/>
+       <DataGridTemplateColumn Header="{local:Translate 'İlerleme'}" Width="100" SortMemberPath="Percent">
         <DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel>
          <TextBlock Text="{Binding ProgressText}" FontSize="11" Margin="0,0,0,4"/>
          <ProgressBar Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}"
           Height="5" Style="{StaticResource TransferBar}"/>
         </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate>
        </DataGridTemplateColumn>
-       <DataGridTextColumn Header="Hız" Binding="{Binding SpeedText}" Width="80"/>
-       <DataGridTextColumn Header="Tarih" Binding="{Binding DateAddedText}" SortMemberPath="DateAdded" Width="116"/>
-       <DataGridTextColumn Header="Kalan" Binding="{Binding RemainingText}" Width="67"/>
+       <DataGridTextColumn Header="{local:Translate 'Hız'}" Binding="{Binding SpeedText}" Width="80"/>
+       <DataGridTextColumn Header="{local:Translate 'Tarih'}" Binding="{Binding DateAddedText}" SortMemberPath="DateAdded" Width="116"/>
+       <DataGridTextColumn Header="{local:Translate 'Kalan'}" Binding="{Binding RemainingText}" Width="67"/>
        <DataGridTemplateColumn Width="34" MinWidth="34" MaxWidth="34" CanUserResize="False" SortMemberPath="QueueName">
         <DataGridTemplateColumn.Header>
-         <TextBlock Text="&#xE8FD;" FontFamily="Segoe MDL2 Assets" FontSize="16" ToolTip="Kuyruk" AutomationProperties.Name="Kuyruk"/>
+         <TextBlock Text="&#xE8FD;" FontFamily="Segoe MDL2 Assets" FontSize="16" ToolTip="{local:Translate 'Kuyruk'}" AutomationProperties.Name="{local:Translate 'Kuyruk'}"/>
         </DataGridTemplateColumn.Header>
         <DataGridTemplateColumn.HeaderStyle>
          <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">

@@ -63,12 +63,12 @@ public partial class ProgressWindow : Window
         bool stopped = job.Status is "Duraklatıldı" or "Hata";
         int transferring = stopped ? 0 : parts.Count(part => part.Status is "İndiriliyor" or "Bağlanıyor");
         int pending = parts.Count(part => part.Status == "Bekliyor");
-        PartSummary.Text = parts.Length == 0 ? "Sunucu bayt aralıklarını desteklerse indirme parçaları burada görünür." :
-            $"{parts.Length:N0} parça · {transferring:N0} etkin bağlantı · {pending:N0} bekliyor";
+        PartSummary.Text = parts.Length == 0 ? T("Sunucu bayt aralıklarını desteklerse indirme parçaları burada görünür.") :
+            F("{0:N0} parça · {1:N0} etkin bağlantı · {2:N0} bekliyor", parts.Length, transferring, pending);
         var rows = parts.Select((part, index) =>
         {
             bool interrupted = stopped && part.Status is "İndiriliyor" or "Bağlanıyor";
-            return new PartRow($"Parça {index + 1:N0}", part.RangeText, interrupted ? part with { Received = 0 } : part,
+            return new PartRow(F("Parça {0:N0}", index + 1), part.RangeText, interrupted ? part with { Received = 0 } : part,
                 interrupted ? "Durduruldu" : part.Status);
         });
         PartRows.ItemsSource = rows.OrderBy(row => row.Status is "İndiriliyor" or "Bağlanıyor" ? 0 :
@@ -82,12 +82,12 @@ public partial class ProgressWindow : Window
         if (lastStatus == job.Status && mediaSnapshot.SequenceEqual(tracks)) return;
         mediaSnapshot = tracks;
         bool stopped = job.Status is "Duraklatıldı" or "Hata";
-        PartSummary.Text = tracks.Length == 0 ? "Ses ve görüntü ilerlemesi veri geldikçe burada görünür." : "Medya akışları";
-        PartRows.ItemsSource = tracks.Select(track => new PartRow(track.Label,
-            track.FragmentCount > 0 ? $"Bölüm {track.FragmentIndex:N0} / {track.FragmentCount:N0}" : track.Label,
+        PartSummary.Text = tracks.Length == 0 ? T("Ses ve görüntü ilerlemesi veri geldikçe burada görünür.") : T("Medya akışları");
+        PartRows.ItemsSource = tracks.Select(track => new PartRow(T(track.Label),
+            track.FragmentCount > 0 ? F("Bölüm {0:N0} / {1:N0}", track.FragmentIndex, track.FragmentCount) : T(track.Label),
             FormatBytes(track.Received, track.Total),
             track.Finished ? "Hazır" : stopped ? "Durduruldu" : track.FragmentCount > 0
-                ? $"{track.FragmentIndex:N0} / {track.FragmentCount:N0} bölüm" : "İndiriliyor",
+                ? F("{0:N0} / {1:N0} bölüm", track.FragmentIndex, track.FragmentCount) : "İndiriliyor",
             track.Percent, !stopped && track.Total is not > 0 && track.FragmentCount <= 0 && !track.Finished)).ToArray();
         PartTable.Visibility = tracks.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -105,7 +105,7 @@ public partial class ProgressWindow : Window
     {
         bool show = Details.Visibility != Visibility.Visible;
         Details.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        DetailsButton.Content = show ? "Ayrıntıları Gizle" : "Ayrıntıları Göster";
+        DetailsButton.Content = show ? T("Ayrıntıları Gizle") : T("Ayrıntıları Göster");
     }
 
     private void ShowCompletion_Changed(object sender, RoutedEventArgs e) => showCompletionChanged(ShowCompletionBox.IsChecked == true);

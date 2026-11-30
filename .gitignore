@@ -10,3 +10,5 @@ Uygulama/
 work/
 *.pem
 *.crx
+release/windows/*.exe
+release/windows/*.zip

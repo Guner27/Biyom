@@ -7,8 +7,8 @@ public partial class DeleteDownloadWindow : Window
     internal DeleteDownloadWindow(IReadOnlyList<DownloadJob> jobs, bool canDeleteFiles)
     {
         InitializeComponent();
-        if (jobs.Count == 1) Title = Heading.Text = "İndirmeyi sil";
-        Prompt.Text = jobs.Count == 1 ? $"“{jobs[0].FileName}” listeden silinsin mi?" : $"{jobs.Count} kayıt listeden silinsin mi?";
+        if (jobs.Count == 1) Title = Heading.Text = T("İndirmeyi sil");
+        Prompt.Text = jobs.Count == 1 ? F("“{0}” listeden silinsin mi?", jobs[0].FileName) : F("{0} kayıt listeden silinsin mi?", jobs.Count);
         DeleteFiles.IsEnabled = canDeleteFiles;
         Loaded += (_, _) => CancelDeletion.Focus();
     }

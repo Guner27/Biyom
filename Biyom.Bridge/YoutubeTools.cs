@@ -28,7 +28,9 @@ public static partial class YoutubeTools
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8
         };
-        foreach(var arg in new[]{"--ignore-config","--no-playlist","--no-warnings","--encoding","utf-8","--js-runtimes","node"})start.ArgumentList.Add(arg);
+        string node = Path.Combine(root, "Araclar", "node.exe");
+        string runtime = File.Exists(node) ? "node:" + node : "node";
+        foreach(var arg in new[]{"--ignore-config","--no-playlist","--no-warnings","--encoding","utf-8","--js-runtimes",runtime})start.ArgumentList.Add(arg);
         foreach(var arg in arguments)start.ArgumentList.Add(arg);
         return start;
     }

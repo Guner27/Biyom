@@ -1,0 +1,146 @@
+﻿#define AppName "Biyom"
+#define Repo "https://github.com/Guner27/Biyom"
+
+[Setup]
+AppId={{620C2CFA-B67C-46D6-A6A1-EFB1246CD33F}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher={#Publisher}
+AppPublisherURL={#Repo}
+AppSupportURL={#Repo}/issues
+AppUpdatesURL={#Repo}/releases
+VersionInfoVersion={#AppVersion}.0
+VersionInfoCompany={#Publisher}
+VersionInfoProductName={#AppName}
+VersionInfoDescription=Biyom Windows Setup
+DefaultDirName={localappdata}\Programs\Biyom
+DefaultGroupName={#AppName}
+UninstallDisplayName={#AppName}
+UninstallDisplayIcon={app}\Biyom.exe
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19045
+OutputDir={#OutputDirectory}
+OutputBaseFilename=Biyom-Setup
+SetupIconFile=..\Biyom\Assets\biyom.ico
+Compression=lzma2/fast
+SolidCompression=yes
+WizardStyle=modern
+DisableWelcomePage=no
+DisableProgramGroupPage=yes
+DisableDirPage=no
+LanguageDetectionMethod=none
+ShowLanguageDialog=yes
+UsePreviousLanguage=no
+CloseApplications=yes
+RestartApplications=no
+#ifdef SignedBuild
+SignTool=Biyom
+SignedUninstaller=yes
+#endif
+
+[Languages]
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+tr.MediaFailed=Medya araçları indirilemedi veya doğrulanamadı. İnternet bağlantınızı kontrol edip kurulumu yeniden başlatın.
+en.MediaFailed=The media tools could not be downloaded or verified. Check your internet connection and restart Setup.
+tr.BridgeFailed=Tarayıcı köprüsü kaydedilemedi. Biyom ayarlarından kurulumu onarabilirsiniz.
+en.BridgeFailed=The browser bridge could not be registered. You can repair it from Biyom settings.
+tr.ExtensionHelp=Tarayıcı eklentisi kurulum sayfasını aç
+en.ExtensionHelp=Open the browser extension setup page
+tr.LaunchBiyom=Biyom’u aç
+en.LaunchBiyom=Launch Biyom
+tr.DesktopShortcut=Masaüstü kısayolu oluştur
+en.DesktopShortcut=Create a desktop shortcut
+tr.PackageInfo=Biyom, tarayıcı köprüsü ve medya araçları bu sihirbazla kurulur. İlk kurulumda yt-dlp, FFmpeg ve Node.js için internet bağlantısı gerekir.
+en.PackageInfo=This wizard sets up Biyom, the browser bridge and the media tools. First-time setup needs an internet connection for yt-dlp, FFmpeg and Node.js.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
+
+[Files]
+Source: "YouTubeTools.ps1"; DestDir: "{app}\Kurulum"; Flags: ignoreversion
+Source: "BrowserHost.ps1"; DestDir: "{app}\Kurulum"; Flags: ignoreversion
+Source: "{#Payload}\tr.txt"; DestDir: "{app}"; DestName: "language.txt"; Languages: tr; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Payload}\en.txt"; DestDir: "{app}"; DestName: "language.txt"; Languages: en; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Payload}\App\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\Eklenti\*"; DestDir: "{app}\Eklenti"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{tmp}\media\Araclar\*"; DestDir: "{app}\Araclar"; Flags: external ignoreversion recursesubdirs createallsubdirs; Check: InstallMedia
+Source: "..\LICENSE"; DestDir: "{app}\Licenses"; DestName: "Biyom.txt"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Biyom"; Filename: "{app}\Biyom.exe"
+Name: "{autodesktop}\Biyom"; Filename: "{app}\Biyom.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Biyom.exe"; Description: "{cm:LaunchBiyom}"; Flags: nowait postinstall skipifsilent
+Filename: "{#Repo}/blob/main/README.md#tarayıcı-eklentileri"; Description: "{cm:ExtensionHelp}"; Flags: nowait shellexec postinstall unchecked skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\Kurulum\BrowserHost.ps1"" -AppDirectory ""{app}"" -Unregister"; Flags: runhidden waituntilterminated; RunOnceId: "BiyomBrowserHost"
+
+[UninstallDelete]
+Type: files; Name: "{app}\language.txt"
+Type: files; Name: "{app}\Kopru\biyom-native-host.json"
+Type: files; Name: "{app}\Kopru\biyom-firefox-native-host.json"
+Type: dirifempty; Name: "{app}\Kopru"
+Type: files; Name: "{app}\Araclar\Onceki-YtDlp\yt-dlp.exe"
+Type: files; Name: "{app}\Araclar\Onceki-Ffmpeg\ffmpeg.exe"
+Type: files; Name: "{app}\Araclar\Onceki-Ffmpeg\ffprobe.exe"
+Type: files; Name: "{app}\Araclar\Onceki-Node\node.exe"
+Type: files; Name: "{app}\Araclar\Onceki-Node\node-LICENSE.txt"
+Type: dirifempty; Name: "{app}\Araclar\Onceki-YtDlp"
+Type: dirifempty; Name: "{app}\Araclar\Onceki-Ffmpeg"
+Type: dirifempty; Name: "{app}\Araclar\Onceki-Node"
+Type: dirifempty; Name: "{app}\Araclar"
+Type: dirifempty; Name: "{app}"
+
+[Code]
+var
+  CopyMedia: Boolean;
+
+function PowerShell(): String;
+begin
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+procedure InitializeWizard();
+begin
+  WizardForm.WelcomeLabel2.Caption := CustomMessage('PackageInfo');
+end;
+
+function InstallMedia(): Boolean;
+begin
+  Result := CopyMedia;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ExitCode: Integer;
+  ToolDir: String;
+begin
+  Result := '';
+  ToolDir := ExpandConstant('{app}\Araclar\');
+  CopyMedia := not (FileExists(ToolDir + 'node.exe') and FileExists(ToolDir + 'yt-dlp.exe')
+    and FileExists(ToolDir + 'ffmpeg.exe') and FileExists(ToolDir + 'ffprobe.exe'));
+  if not CopyMedia then
+    exit;
+
+  ExtractTemporaryFile('YouTubeTools.ps1');
+  if not ExecAndLogOutput(PowerShell(), ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{tmp}\YouTubeTools.ps1" -AppDirectory "{tmp}\media" -IncludeNode'),
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) or (ExitCode <> 0) then
+    Result := CustomMessage('MediaFailed');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ExitCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+    if not ExecAndLogOutput(PowerShell(), ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{app}\Kurulum\BrowserHost.ps1" -AppDirectory "{app}"'),
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) or (ExitCode <> 0) then
+      SuppressibleMsgBox(CustomMessage('BridgeFailed'), mbError, MB_OK, IDOK);
+end;

@@ -18,6 +18,15 @@ string state = Path.Combine(testRoot, "state"), downloads = Path.Combine(testRoo
 int passed = 0;
 void Check(bool value, string message) { if (!value) throw new Exception(message); }
 async Task Verify(string name, Func<Task> run) { await run(); passed++; Console.WriteLine("PASS " + name); }
+await Verify("İngilizce çeviri ana uygulama paketine gömülür", () =>
+{
+    using var translations = typeof(Biyom.MainWindow).Assembly.GetManifestResourceStream("Biyom.Localization.en.json");
+    Check(translations is not null, "İngilizce çeviri kaynağı eksik.");
+    using var dictionary = JsonDocument.Parse(translations!);
+    Check(dictionary.RootElement.GetProperty("Güncellemeleri denetle").GetString() == "Check for updates",
+        "İngilizce güncelleme metni eksik.");
+    return Task.CompletedTask;
+});
 async Task<BridgeReply> Native(BrowserRequest? request = null, string? origin = null, byte[]? raw = null, int waitSeconds = 22)
 {
     var start = new ProcessStartInfo(host) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };

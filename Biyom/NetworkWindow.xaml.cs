@@ -22,14 +22,14 @@ public partial class NetworkWindow : Window
         if (job is not null)
         {
             TargetDescription.Text = job.FileName;
-            ConnectionsLabel.Text = "Bu dosyanın eşzamanlı bağlantı sınırı (1–32, 0 varsayılan)";
+            ConnectionsLabel.Text = T("Bu dosyanın eşzamanlı bağlantı sınırı (1–32, 0 varsayılan)");
             GlobalOptions.Visibility = Visibility.Collapsed;
             SpeedBox.Text = job.SpeedLimitKiB.ToString();
             ConnectionsBox.Text = job.ConnectionLimit.ToString();
         }
         else
         {
-            TargetDescription.Text = "HTTP/HTTPS dosya indirmeleri için ağ sınırlarını ayarlayın.";
+            TargetDescription.Text = T("HTTP/HTTPS dosya indirmeleri için ağ sınırlarını ayarlayın.");
             SpeedBox.Text = Settings.SpeedKiB.ToString();
             ConnectionsBox.Text = Settings.Connections.ToString();
             SiteDefault.Text = Settings.DefaultSiteConnections.ToString();
@@ -51,7 +51,7 @@ public partial class NetworkWindow : Window
         if (host is null || !Number(SiteConnections, 1, NetworkSettings.MaxConnections, out int connections) ||
             !Number(SiteSpeed, 0, NetworkSettings.MaxSpeed, out int speed))
         {
-            MessageBox.Show(this, "Site alan adını, 1–32 arası bağlantı ve geçerli hız değerini girin.", Title);
+            MessageBox.Show(this, T("Site alan adını, 1–32 arası bağlantı ve geçerli hız değerini girin."), Title);
             return;
         }
         SiteLimit? old = siteRules.FirstOrDefault(rule => rule.Host == host);
@@ -71,7 +71,7 @@ public partial class NetworkWindow : Window
         if (!Number(SpeedBox, 0, NetworkSettings.MaxSpeed, out int speed) ||
             !Number(ConnectionsBox, forFile ? 0 : 1, NetworkSettings.MaxConnections, out int connections))
         {
-            MessageBox.Show(this, "Hız ve bağlantı değerlerini kontrol edin.", Title);
+            MessageBox.Show(this, T("Hız ve bağlantı değerlerini kontrol edin."), Title);
             return;
         }
         if (forFile)
@@ -84,7 +84,7 @@ public partial class NetworkWindow : Window
             if (!Number(SiteDefault, 1, NetworkSettings.MaxConnections, out int site) ||
                 !Number(FileDefault, 1, NetworkSettings.MaxConnections, out int file))
             {
-                MessageBox.Show(this, "Site ve dosya bağlantı sınırları 1–32 arasında olmalıdır.", Title);
+                MessageBox.Show(this, T("Site ve dosya bağlantı sınırları 1–32 arasında olmalıdır."), Title);
                 return;
             }
             Settings = new(connections, speed, site, file, siteRules.ToArray());

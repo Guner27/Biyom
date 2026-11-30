@@ -1,7 +1,7 @@
 <Window x:Class="Biyom.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:Biyom" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
- Title="Biyom · Ayarlar" Icon="Assets/biyom.ico" Width="756" Height="676" MinHeight="485" MinWidth="625"
+ Title="{local:Translate 'Biyom · Ayarlar'}" Icon="Assets/biyom.ico" Width="756" Height="676" MinHeight="485" MinWidth="625"
  WindowStyle="None" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource Canvas}"
  Foreground="{DynamicResource Ink}" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True"
  AutomationProperties.AutomationId="SettingsWindow">
@@ -85,15 +85,15 @@
     <DockPanel>
      <Button DockPanel.Dock="Right" Style="{StaticResource TransferCaptionButton}" Foreground="{DynamicResource HeaderInk}"
       shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="15"
-      VerticalAlignment="Center" Click="Close_Click" AutomationProperties.Name="Ayarlar penceresini kapat"/>
+      VerticalAlignment="Center" Click="Close_Click" AutomationProperties.Name="{local:Translate 'Ayarlar penceresini kapat'}"/>
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
       <Image Source="Assets/biyom.png" Width="36" Height="36" Margin="0,0,11,0"/>
-      <TextBlock Text="Ayarlar" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource HeaderInk}" VerticalAlignment="Center"/>
+      <TextBlock Text="{local:Translate 'Ayarlar'}" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource HeaderInk}" VerticalAlignment="Center"/>
      </StackPanel>
     </DockPanel>
    </Border>
    <TabControl Grid.Row="1" Margin="22,15,22,0" Foreground="{DynamicResource Ink}" KeyboardNavigation.TabNavigation="Local"
-    AutomationProperties.Name="Ayarlar bölümleri">
+    AutomationProperties.Name="{local:Translate 'Ayarlar bölümleri'}">
     <TabControl.Template><ControlTemplate TargetType="TabControl">
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -107,87 +107,108 @@
       </ScrollViewer>
      </Grid>
     </ControlTemplate></TabControl.Template>
-    <TabItem Header="İndirme ve kayıt">
+    <TabItem Header="{local:Translate 'Uygulama'}">
      <StackPanel>
-      <TextBlock Text="Kategoriye göre kayıt klasörleri" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,11"/>
+      <Label Content="{local:Translate 'Uygulama dili'}" Target="{Binding ElementName=LanguageChoice}" Padding="0,0,0,6"/>
+      <ComboBox x:Name="LanguageChoice" Width="185" HorizontalAlignment="Left" SelectedValuePath="Tag">
+       <ComboBoxItem Tag="tr" Content="Türkçe"/>
+       <ComboBoxItem Tag="en" Content="English"/>
+      </ComboBox>
+      <TextBlock x:Name="LanguageNotice" Text="{local:Translate 'Dil değişikliği Biyom yeniden açıldığında uygulanır.'}"
+       Visibility="Collapsed" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+      <Border Height="1" Background="{DynamicResource Line}" Margin="0,17,0,14"/>
+      <TextBlock x:Name="InstalledVersion" FontWeight="SemiBold" Margin="0,0,0,7"/>
+      <WrapPanel>
+       <Button x:Name="CheckUpdatesButton" Content="{local:Translate 'Güncellemeleri denetle'}" Click="CheckUpdates_Click"/>
+       <Button x:Name="DownloadUpdateButton" Content="{local:Translate 'Windows kurulumunu indir'}" Click="DownloadUpdate_Click" Visibility="Collapsed"/>
+      </WrapPanel>
+      <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,9,0,0"/>
+     </StackPanel>
+    </TabItem>
+    <TabItem Header="{local:Translate 'İndirme ve kayıt'}">
+     <StackPanel>
+      <TextBlock Text="{local:Translate 'Kategoriye göre kayıt klasörleri'}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,11"/>
       <StackPanel x:Name="FolderRows"/>
       <Border Height="1" Background="{DynamicResource Line}" Margin="0,8,0,7"/>
-      <CheckBox x:Name="OpenProgress" Content="İndirme başlayınca ilerleme penceresini aç"/>
-      <CheckBox x:Name="ShowCompletion" Content="İndirme tamamlandı iletişim kutusunu göster" Margin="0,4,0,0"/>
+      <CheckBox x:Name="OpenProgress" Content="{local:Translate 'İndirme başlayınca ilerleme penceresini aç'}"/>
+      <CheckBox x:Name="ShowCompletion" Content="{local:Translate 'İndirme tamamlandı iletişim kutusunu göster'}" Margin="0,4,0,0"/>
      </StackPanel>
     </TabItem>
-    <TabItem Header="Kuyruk">
+    <TabItem Header="{local:Translate 'Kuyruk'}">
      <StackPanel>
-      <TextBlock Text="Kuyruk sınırları, çalışma saatleri ve kuyruk bitiş bildirimleri."
+      <TextBlock Text="{local:Translate 'Kuyruk sınırları, çalışma saatleri ve kuyruk bitiş bildirimleri.'}"
        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-      <Button x:Name="QueueButton" Content="Kuyruk Ayarları" HorizontalAlignment="Left"/>
+      <Button x:Name="QueueButton" Content="{local:Translate 'Kuyruk Ayarları'}" HorizontalAlignment="Left"/>
      </StackPanel>
     </TabItem>
-    <TabItem Header="Ağ">
+    <TabItem Header="{local:Translate 'Ağ'}">
      <StackPanel>
-      <TextBlock Text="Uygulama ve site sınırlarını buradan açabilirsin. Dosya sınırları indirme satırının sağ tık menüsündedir."
+      <TextBlock Text="{local:Translate 'Uygulama ve site sınırlarını buradan açabilirsin. Dosya sınırları indirme satırının sağ tık menüsündedir.'}"
        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-      <Button x:Name="NetworkButton" Content="Ağ Sınırları" HorizontalAlignment="Left"/>
+      <Button x:Name="NetworkButton" Content="{local:Translate 'Ağ Sınırları'}" HorizontalAlignment="Left"/>
      </StackPanel>
     </TabItem>
-    <TabItem Header="Tarayıcı ve medya">
+    <TabItem Header="{local:Translate 'Tarayıcı ve medya'}">
      <StackPanel>
-      <TextBlock Text="Otomatik dosya aktarımı için tarayıcıda Biyom uzantısını açıp “Tarayıcıdaki dosya indirmelerini Biyom’a öner” seçeneğini işaretle."
+      <TextBlock Text="{local:Translate 'Otomatik dosya aktarımı için tarayıcıda Biyom uzantısını açıp “Tarayıcıdaki dosya indirmelerini Biyom’a öner” seçeneğini işaretle.'}"
        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-      <Button Content="Tarayıcı köprüsünü kur veya onar" Tag="Bridge" Click="Tool_Click" HorizontalAlignment="Left"/>
+      <WrapPanel>
+       <Button Content="{local:Translate 'Tarayıcı köprüsünü kur veya onar'}" Tag="Bridge" Click="Tool_Click"/>
+       <Button Content="{local:Translate 'Tarayıcı eklentisini aç'}" Click="BrowserGuide_Click"/>
+      </WrapPanel>
       <Border Height="1" Background="{DynamicResource Line}" Margin="0,15,0,12"/>
       <TextBlock x:Name="YtVersion" FontWeight="SemiBold" Margin="0,0,0,7" TextWrapping="Wrap"/>
       <WrapPanel>
-       <Button Content="yt-dlp güncelle" Tag="YtDlp" Click="Tool_Click"/>
-       <Button Content="Önceki yt-dlp sürümü" Tag="YtDlp:Restore" Click="Tool_Click"/>
+       <Button Content="{local:Translate 'yt-dlp güncelle'}" Tag="YtDlp" Click="Tool_Click"/>
+       <Button Content="{local:Translate 'Önceki yt-dlp sürümü'}" Tag="YtDlp:Restore" Click="Tool_Click"/>
       </WrapPanel>
       <TextBlock x:Name="FfmpegVersion" FontWeight="SemiBold" Margin="0,16,0,7" TextWrapping="Wrap"/>
       <WrapPanel>
-       <Button Content="FFmpeg güncelle" Tag="Ffmpeg" Click="Tool_Click"/>
-       <Button Content="Önceki FFmpeg sürümü" Tag="Ffmpeg:Restore" Click="Tool_Click"/>
+       <Button Content="{local:Translate 'FFmpeg güncelle'}" Tag="Ffmpeg" Click="Tool_Click"/>
+       <Button Content="{local:Translate 'Önceki FFmpeg sürümü'}" Tag="Ffmpeg:Restore" Click="Tool_Click"/>
       </WrapPanel>
       <TextBlock x:Name="ToolStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,12,0,0"/>
      </StackPanel>
     </TabItem>
-    <TabItem Header="Arka plan">
+    <TabItem Header="{local:Translate 'Arka plan'}">
      <StackPanel>
-      <CheckBox x:Name="KeepInTray" Content="Pencereyi kapatınca sistem tepsisinde çalışmaya devam et" Margin="0,0,0,5"/>
-      <CheckBox x:Name="NotifyDownloads" Content="Dosya tamamlandığında Windows bildirimi göster"/>
-      <TextBlock Text="Uygulamayı tamamen kapatmak için tepsideki Biyom simgesinden Çıkış’ı seç."
+      <CheckBox x:Name="KeepInTray" Content="{local:Translate 'Pencereyi kapatınca sistem tepsisinde çalışmaya devam et'}" Margin="0,0,0,5"/>
+      <CheckBox x:Name="NotifyDownloads" Content="{local:Translate 'Dosya tamamlandığında Windows bildirimi göster'}"/>
+      <TextBlock Text="{local:Translate 'Uygulamayı tamamen kapatmak için tepsideki Biyom simgesinden Çıkış’ı seç.'}"
        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,11,0,0"/>
      </StackPanel>
     </TabItem>
-    <TabItem x:Name="AppearanceTab" Header="Görünüm" AutomationProperties.AutomationId="AppearanceTab">
+    <TabItem x:Name="AppearanceTab" Header="{local:Translate 'Görünüm'}" AutomationProperties.AutomationId="AppearanceTab">
      <StackPanel MaxWidth="608" HorizontalAlignment="Stretch">
-      <TextBlock Text="Uygulama teması" Foreground="{DynamicResource Ink}" FontSize="17" FontWeight="SemiBold"/>
-      <TextBlock Text="Sistem seçeneği Windows’un uygulama temasını izler."
+      <TextBlock Text="{local:Translate 'Uygulama teması'}" Foreground="{DynamicResource Ink}" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock Text="{local:Translate 'Sistem seçeneği Windows’un uygulama temasını izler.'}"
        Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,5,0,13"/>
       <Border Background="{DynamicResource GlassSurface}" BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1"
        CornerRadius="17" Padding="4">
        <Grid KeyboardNavigation.TabNavigation="Once">
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
         <RadioButton x:Name="LightTheme" GroupName="BiyomTheme" Style="{StaticResource ThemeChoice}"
-         AutomationProperties.Name="Açık" AutomationProperties.AutomationId="ThemeLight">
+         AutomationProperties.Name="{local:Translate 'Açık'}" AutomationProperties.AutomationId="ThemeLight">
          <StackPanel Orientation="Horizontal">
           <Path Style="{StaticResource ThemeIcon}" Stroke="{DynamicResource SunInk}"
            Data="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 M12,2 L12,5 M12,19 L12,22 M2,12 L5,12 M19,12 L22,12 M5,5 L7,7 M17,17 L19,19 M5,19 L7,17 M17,7 L19,5"/>
-          <TextBlock Text="Açık" VerticalAlignment="Center"/>
+          <TextBlock Text="{local:Translate 'Açık'}" VerticalAlignment="Center"/>
          </StackPanel>
         </RadioButton>
         <RadioButton x:Name="DarkTheme" Grid.Column="1" GroupName="BiyomTheme" Style="{StaticResource ThemeChoice}" Margin="3,0"
-         AutomationProperties.Name="Koyu" AutomationProperties.AutomationId="ThemeDark">
+         AutomationProperties.Name="{local:Translate 'Koyu'}" AutomationProperties.AutomationId="ThemeDark">
          <StackPanel Orientation="Horizontal">
           <Path Style="{StaticResource ThemeIcon}" Stroke="{DynamicResource MoonInk}"
            Data="M21,15 A9,9 0 1 1 9,3 A7.6,7.6 0 0 0 21,15 Z M17,3 L17,8 M14.5,5.5 L19.5,5.5"/>
-          <TextBlock Text="Koyu" VerticalAlignment="Center"/>
+          <TextBlock Text="{local:Translate 'Koyu'}" VerticalAlignment="Center"/>
          </StackPanel>
         </RadioButton>
         <RadioButton x:Name="SystemTheme" Grid.Column="2" GroupName="BiyomTheme" Style="{StaticResource ThemeChoice}"
-         AutomationProperties.Name="Sistem" AutomationProperties.AutomationId="ThemeSystem">
+         AutomationProperties.Name="{local:Translate 'Sistem'}" AutomationProperties.AutomationId="ThemeSystem">
          <StackPanel Orientation="Horizontal">
           <Path Style="{StaticResource ThemeIcon}" Stroke="{DynamicResource MonitorInk}"
            Data="M4,4 L20,4 Q22,4 22,6 L22,15 Q22,17 20,17 L4,17 Q2,17 2,15 L2,6 Q2,4 4,4 Z M12,17 L12,21 M7,21 L17,21"/>
-          <TextBlock Text="Sistem" VerticalAlignment="Center"/>
+          <TextBlock Text="{local:Translate 'Sistem'}" VerticalAlignment="Center"/>
          </StackPanel>
         </RadioButton>
        </Grid>
@@ -196,7 +217,7 @@
     </TabItem>
    </TabControl>
    <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="22,11">
-    <Button Content="Kapat" AutomationProperties.Name="Ayarları kapat" IsCancel="True"
+    <Button Content="{local:Translate 'Kapat'}" AutomationProperties.Name="{local:Translate 'Ayarları kapat'}" IsCancel="True"
      Style="{StaticResource PrimaryButton}" MinWidth="97" MinHeight="36" HorizontalAlignment="Right" Margin="0"/>
    </Border>
   </Grid>

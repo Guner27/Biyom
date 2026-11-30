@@ -15,7 +15,7 @@ public partial class QueueWindow : Window
     internal QueueWindow(DownloadPreferences preferences, string queue)
     {
         InitializeComponent();
-        string[] days = ["Pazar", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+        string[] days = [T("Pazar"), T("Pzt"), T("Sal"), T("Çar"), T("Per"), T("Cum"), T("Cmt")];
         foreach (var day in days) DayPicker.Children.Add(new CheckBox { Content = day, IsChecked = true, Margin = new Thickness(0, 0, 10, 0) });
         GlobalLimit.Text = preferences.Limit.ToString();
         QueueName.ItemsSource = preferences.Queues;
@@ -42,7 +42,7 @@ public partial class QueueWindow : Window
             !int.TryParse(GlobalLimit.Text, out int global) || global is < 1 or > 8 ||
             !int.TryParse(QueueLimit.Text, out int limit) || limit is < 1 or > 8)
         {
-            MessageBox.Show(this, "En fazla 40 karakterlik bir kuyruk adı ve 1–8 arası sınırlar girin.", "Kuyruk ayarları");
+            MessageBox.Show(this, T("En fazla 40 karakterlik bir kuyruk adı ve 1–8 arası sınırlar girin."), T("Kuyruk ayarları"));
             return;
         }
         Global = global;
@@ -54,7 +54,7 @@ public partial class QueueWindow : Window
                 !TimeOnly.TryParseExact(StopAt.Text.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var stop) ||
                 days == 0 || start == stop)
             {
-                MessageBox.Show(this, "SS:DD biçiminde iki farklı saat ve en az bir gün seçin.", "Kuyruk ayarları");
+                MessageBox.Show(this, T("SS:DD biçiminde iki farklı saat ve en az bir gün seçin."), T("Kuyruk ayarları"));
                 return;
             }
             Schedule = new(start.Hour * 60 + start.Minute, stop.Hour * 60 + stop.Minute, days);

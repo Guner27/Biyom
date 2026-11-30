@@ -25,7 +25,7 @@ public partial class RenameWindow : Window
         string name = stem + extension;
         if (stem.Length == 0 || stem.EndsWith('.') || name != DownloadEngine.SafeName(name))
         {
-            ErrorLabel.Text = "Geçerli bir dosya adı girin.";
+            ErrorLabel.Text = T("Geçerli bir dosya adı girin.");
             ErrorLabel.Visibility = Visibility.Visible;
             FileStem.Focus();
             return;

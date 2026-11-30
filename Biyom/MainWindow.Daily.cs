@@ -15,12 +15,12 @@ public partial class MainWindow
         trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         tray = new Forms.NotifyIcon
         {
-            Text = "Biyom · İndirme Yöneticisi",
+            Text = T("Biyom · İndirme Yöneticisi"),
             Icon = trayIcon ?? System.Drawing.SystemIcons.Application,
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
-        tray.ContextMenuStrip.Items.Add("Biyom’u aç", null, (_, _) => Dispatcher.InvokeAsync(BringToFront));
-        tray.ContextMenuStrip.Items.Add("Çıkış", null, (_, _) => Dispatcher.InvokeAsync(() => { exitRequested = true; Close(); }));
+        tray.ContextMenuStrip.Items.Add(T("Biyom’u aç"), null, (_, _) => Dispatcher.InvokeAsync(BringToFront));
+        tray.ContextMenuStrip.Items.Add(T("Çıkış"), null, (_, _) => Dispatcher.InvokeAsync(() => { exitRequested = true; Close(); }));
         tray.DoubleClick += (_, _) => Dispatcher.InvokeAsync(BringToFront);
         tray.BalloonTipClicked += (_, _) => Dispatcher.InvokeAsync(BringToFront);
     }
@@ -44,8 +44,8 @@ public partial class MainWindow
         if (closing || job.Status != "Tamamlandı") return;
         bool queueFinished = preferences.Queues.Any(q => q.Name == job.QueueName && q.NotifyFinished) &&
             !jobs.Any(item => item.QueueName == job.QueueName && item.Status is not ("Tamamlandı" or "İptal edildi"));
-        if (queueFinished) Notify("Kuyruk tamamlandı", job.QueueName);
-        else if (preferences.NotifyDownloads) Notify("İndirme tamamlandı", job.FileName);
+        if (queueFinished) Notify(T("Kuyruk tamamlandı"), job.QueueName);
+        else if (preferences.NotifyDownloads) Notify(T("İndirme tamamlandı"), job.FileName);
     }
 
     private void Notify(string title, string message)

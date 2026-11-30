@@ -56,9 +56,9 @@ public partial class AddWindow : Window
             Topmost = false;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Title = Heading.Text = "İndirme bağlantısını yenile";
+            Title = Heading.Text = T("İndirme bağlantısını yenile");
             NameRow.Visibility = SaveOptions.Visibility = FormatLabel.Visibility = LaterButton.Visibility = Visibility.Collapsed;
-            StartButton.Content = "Bağlantıyı Kontrol Et";
+            StartButton.Content = T("Bağlantıyı Kontrol Et");
         }
         else
         {
@@ -123,10 +123,10 @@ public partial class AddWindow : Window
         if (replacement) return;
         string category = SelectedCategory ?? DownloadPreferences.Category(DownloadName);
         CategoryBox.SelectedItem = category;
-        RememberFolderBox.Content = $"“{category}” kategorisi için bu yolu hatırla";
+        RememberFolderBox.Content = F("“{0}” kategorisi için bu yolu hatırla", T(category));
         if (!folderEdited) FolderBox.Text = preferences.FolderForCategory(category, defaultFolder);
         FileIcon.Source = CategoryIcon.Source = ((FileIconConverter)FindResource("FileIcon")).Icon(category);
-        FormatLabel.Text = formatDescription.Length > 0 ? $"{category} · {formatDescription}" : category;
+        FormatLabel.Text = formatDescription.Length > 0 ? $"{T(category)} · {formatDescription}" : T(category);
     }
 
     private void Folder_Changed(object sender, TextChangedEventArgs e)
@@ -141,7 +141,7 @@ public partial class AddWindow : Window
         string address = Address;
         using var current = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         lookup = current;
-        Hint.Text = "Sunucudaki dosya adı sorgulanıyor…";
+        Hint.Text = T("Sunucudaki dosya adı sorgulanıyor…");
         StartButton.IsEnabled = LaterButton.IsEnabled = false;
         try
         {
@@ -150,13 +150,13 @@ public partial class AddWindow : Window
             if (!current.IsCancellationRequested && Address == address && name is not null)
             {
                 if (!nameEdited) SetName(name);
-                Hint.Text = "Sunucunun önerdiği ad: " + name;
+                Hint.Text = T("Sunucunun önerdiği ad: ") + name;
             }
             else if (!current.IsCancellationRequested && Address == address) Hint.Text = "";
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
         {
-            if (Address == address && ReferenceEquals(lookup, current)) Hint.Text = "Dosya adı indirme başlarken kontrol edilecek.";
+            if (Address == address && ReferenceEquals(lookup, current)) Hint.Text = T("Dosya adı indirme başlarken kontrol edilecek.");
         }
         finally
         {
@@ -170,14 +170,14 @@ public partial class AddWindow : Window
 
     private void Browse_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "İndirmelerin kaydedileceği klasör" };
+        var dialog = new OpenFolderDialog { Title = T("İndirmelerin kaydedileceği klasör") };
         if (dialog.ShowDialog(this) == true) FolderBox.Text = dialog.FolderName;
     }
 
     private void CopyUrl_Click(object sender, RoutedEventArgs e)
     {
-        try { Clipboard.SetText(Address); CopyUrlButton.Content = "Kopyalandı"; }
-        catch (System.Runtime.InteropServices.ExternalException) { CopyUrlButton.Content = "Tekrar dene"; }
+        try { Clipboard.SetText(Address); CopyUrlButton.Content = T("Kopyalandı"); }
+        catch (System.Runtime.InteropServices.ExternalException) { CopyUrlButton.Content = T("Tekrar dene"); }
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -209,19 +209,19 @@ public partial class AddWindow : Window
     {
         if (!Protocol.TryFileUri(Address, out _))
         {
-            MessageBox.Show(this, "Geçerli bir HTTP veya HTTPS bağlantısı girin.", "Bağlantı gerekli");
+            MessageBox.Show(this, T("Geçerli bir HTTP veya HTTPS bağlantısı girin."), T("Bağlantı gerekli"));
             return;
         }
         if (!replacement)
         {
             if (!Path.IsPathFullyQualified(Destination))
             {
-                MessageBox.Show(this, "Tam bir kayıt klasörü seçin.", "Klasör gerekli");
+                MessageBox.Show(this, T("Tam bir kayıt klasörü seçin."), T("Klasör gerekli"));
                 return;
             }
             try { Directory.CreateDirectory(Destination); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            { MessageBox.Show(this, ex.Message, "Klasör kullanılamıyor"); return; }
+            { MessageBox.Show(this, ex.Message, T("Klasör kullanılamıyor")); return; }
         }
         StartNow = start;
         if (replacement) DialogResult = true;

@@ -25,7 +25,7 @@ public partial class App : Application
                     await Protocol.ReadAsync<BridgeReply>(pipe, timeout.Token);
                 }
                 catch (Exception ex) when (ex is IOException or OperationCanceledException)
-                { MessageBox.Show("Biyom zaten açık. Sistem tepsisinden pencereyi açabilirsiniz.", "Biyom"); }
+                { MessageBox.Show(T("Biyom zaten açık. Sistem tepsisinden pencereyi açabilirsiniz."), "Biyom"); }
             }
             Shutdown();
             return;

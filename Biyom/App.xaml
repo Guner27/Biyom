@@ -6,6 +6,7 @@
    <ResourceDictionary Source="Themes/Light.xaml"/>
   </ResourceDictionary.MergedDictionaries>
   <local:FileIconConverter x:Key="FileIcon"/>
+  <local:TranslateConverter x:Key="TranslateText"/>
   <CornerRadius x:Key="TransferWindowRadius">22</CornerRadius>
   <!-- WindowChrome passes this value to GDI as the diameter of the corner ellipse. -->
   <CornerRadius x:Key="WindowChromeCornerDiameter">44</CornerRadius>

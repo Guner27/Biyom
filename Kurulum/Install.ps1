@@ -14,15 +14,9 @@ $identity = Get-Content -Raw -LiteralPath (Join-Path $root 'Biyom.Bridge\Extensi
 $currentId = [regex]::Match($identity, '\bId\s*=\s*"([a-p]{32})"').Groups[1].Value
 $legacyId = [regex]::Match($identity, '\bLegacyId\s*=\s*"([a-p]{32})"').Groups[1].Value
 if ($id -cne $currentId -or !$legacyId) { throw 'Eklenti kimliği köprü ile eşleşmiyor. manifest.json içindeki key alanını değiştirmeyin.' }
-$manifestPath = Join-Path $root 'Uygulama\Kopru\biyom-native-host.json'
-$manifest = @{ name='com.akis.download'; description='Biyom indirme köprüsü'; path=$hostExe; type='stdio'; allowed_origins=@("chrome-extension://$id/", "chrome-extension://$legacyId/") }
-[IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), ([Text.UTF8Encoding]::new($false)))
-foreach ($browser in @('Google\Chrome','Microsoft\Edge')) {
- $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\$browser\NativeMessagingHosts\com.akis.download")
- try { $key.SetValue('', $manifestPath, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() }
-}
+& (Join-Path $PSScriptRoot 'BrowserHost.ps1') -AppDirectory (Join-Path $root 'Uygulama')
 Write-Host ''
-Write-Host 'Biyom köprüsü Chrome ve Edge için kuruldu. Yönetici yetkisi gerekmedi.'
+Write-Host 'Biyom köprüsü Chrome, Edge, Opera ve Firefox için kuruldu.'
 Write-Host "Eklenti klasörü: $extension"
 Write-Host "Beklenen eklenti kimliği: $id"
 Write-Host ''
