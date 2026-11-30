@@ -1,0 +1,56 @@
+{
+    "manifest_version":  3,
+    "name":  "Biyom",
+    "version":  "0.8.4",
+    "incognito": "split",
+    "minimum_chrome_version":  "120",
+    "description":  "Video ve dosya indirmelerini Biyom Windows uygulamasına aktarın.",
+    "icons": { "16": "icons/biyom-16.png", "32": "icons/biyom-32.png", "48": "icons/biyom-48.png", "128": "icons/biyom-128.png" },
+    "key":  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr6LeeLSbhxLpJtLYxzI2sceSQc4MWfW49/aD7PLZ5F8c/F0bFrZ9JxZeKd1si/ojGJZyxvbZwRVPk1C4418yD5rzLe2x3s5G86GLWwLG7b1WywSxoYceIPHtlkQ93GrRZOG/CZAEgDuAas0Pi86GOmyMjFLCneWlJkOkCAUYfp9hO3dfiFN42g4DhD/K6XZoVhUp2Rya5G2ROmzTGtpYty9WOEP5Jsad/R6lbjCUVZxlfTESmBEY7ZDHV3XHRFU+cqXudNfAHT05TNOrxCFxKyVPP2Lqn2Uk1sluG90KrIZeR479deoPoJM0EP0hATOe5eJ/bDdpjvjuzpLhIfNg3wIDAQAB",
+    "permissions":  [
+                        "nativeMessaging",
+                        "webRequest",
+                        "storage",
+                        "downloads",
+                        "contextMenus",
+                        "webNavigation",
+                        "scripting"
+                    ],
+    "host_permissions":  [
+                             "http://*/*",
+                             "https://*/*"
+                         ],
+    "background":  {
+                       "service_worker":  "background.js"
+                   },
+    "action":  {
+                   "default_popup":  "popup.html",
+                   "default_icon": { "16": "icons/biyom-16.png", "32": "icons/biyom-32.png" },
+                   "default_title":  "Biyom"
+               },
+    "options_ui": {
+                      "page": "options.html",
+                      "open_in_tab": true
+                  },
+    "content_scripts":  [
+                            {
+                                "matches":  [
+                                                "http://*/*",
+                                                "https://*/*"
+                                            ],
+                                "js":  [
+                                           "media.js",
+                                           "content.js"
+                                       ],
+                                "all_frames":  true,
+                                "match_about_blank":  true,
+                                "run_at":  "document_idle"
+                            }
+                        ],
+    "web_accessible_resources": [
+        { "resources": ["icons/indir.png"], "matches": ["http://*/*", "https://*/*"] }
+    ],
+    "optional_permissions":  [
+                                 "cookies"
+                             ]
+}

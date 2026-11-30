@@ -1,0 +1,10 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+<ItemGroup><Compile Include="../Biyom/DownloadEngine.cs" Link="DownloadEngine.cs"/><Compile Include="../Biyom/DownloadEngine.Parallel.cs" Link="DownloadEngine.Parallel.cs"/><Compile Include="../Biyom/DownloadStorage.cs" Link="DownloadStorage.cs"/><Compile Include="../Biyom/DownloadEngine.Sources.cs" Link="DownloadEngine.Sources.cs"/><Compile Include="../Biyom/DownloadPreferences.cs" Link="DownloadPreferences.cs"/><Compile Include="../Biyom/TransferLimits.cs" Link="TransferLimits.cs"/><Compile Include="../Biyom/BatchList.cs" Link="BatchList.cs"/></ItemGroup>
+<ItemGroup><Compile Include="../Biyom/MediaTrackProgress.cs" Link="MediaTrackProgress.cs"/></ItemGroup>
+<ItemGroup><Compile Include="../Biyom/TransferRate.cs" Link="TransferRate.cs"/></ItemGroup>
+</Project>
+
+
+
+

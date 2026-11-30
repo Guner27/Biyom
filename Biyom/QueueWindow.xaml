@@ -1,0 +1,28 @@
+﻿<Window x:Class="Biyom.QueueWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Kuyruk ayarları" Width="520" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13"
+ Style="{StaticResource UtilityWindow}">
+ <StackPanel Margin="22">
+  <TextBlock Text="Uygulama genelinde aynı anda indirilecek dosya sayısı (1–8)"/>
+  <TextBox x:Name="GlobalLimit" Margin="0,5,0,12"/>
+  <TextBlock Text="Düzenlemek için kuyruk seçin veya yeni kuyruk adı yazın."/>
+  <ComboBox x:Name="QueueName" IsEditable="True" DisplayMemberPath="Name" SelectionChanged="Queue_Changed" Margin="0,5,0,12" Padding="6"/>
+  <TextBlock Text="Bu kuyruğun indirme sınırı (1–8)"/>
+  <TextBox x:Name="QueueLimit" Margin="0,5,0,12" Text="2"/>
+  <CheckBox x:Name="ScheduleEnabled" Content="Bu kuyruğu zamanla" Margin="0,4,0,8"/>
+  <StackPanel IsEnabled="{Binding IsChecked, ElementName=ScheduleEnabled}" Margin="0,0,0,12">
+   <StackPanel Orientation="Horizontal">
+    <Label Content="Başlangıç (SS:DD)" Target="{Binding ElementName=StartAt}"/>
+    <TextBox x:Name="StartAt" Text="23:00" Width="65" Padding="4" Margin="0,0,10,0"/>
+    <Label Content="Duruş (SS:DD)" Target="{Binding ElementName=StopAt}"/>
+    <TextBox x:Name="StopAt" Text="07:00" Width="65" Padding="4"/>
+   </StackPanel>
+   <WrapPanel x:Name="DayPicker" Margin="0,10,0,4"/>
+   <TextBlock Text="Seçilen günler başlangıç günüdür. Program Windows saatini kullanır." TextWrapping="Wrap"/>
+  </StackPanel>
+  <CheckBox x:Name="QueueNotice" Content="Kuyruktaki işler tamamlanınca bildir"/>
+  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+   <Button Content="Vazgeç" IsCancel="True"/>
+   <Button Content="Kaydet" IsDefault="True" Click="Save_Click" Margin="0"/>
+  </StackPanel>
+ </StackPanel>
+</Window>

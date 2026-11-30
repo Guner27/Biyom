@@ -1,0 +1,50 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <SolidColorBrush x:Key="Canvas" Color="#18131F"/>
+ <SolidColorBrush x:Key="Ink" Color="#F5EDF9"/>
+ <SolidColorBrush x:Key="Muted" Color="#C0B3CC"/>
+ <SolidColorBrush x:Key="Line" Color="#493952"/>
+ <SolidColorBrush x:Key="ControlLine" Color="#796684"/>
+ <SolidColorBrush x:Key="FocusStroke" Color="#D1A2F3"/>
+ <SolidColorBrush x:Key="Surface" Color="#231C2C"/>
+ <SolidColorBrush x:Key="Field" Color="#2B2235"/>
+ <SolidColorBrush x:Key="SectionSurface" Color="#2D2338"/>
+ <SolidColorBrush x:Key="Accent" Color="#D7AFFB"/>
+ <SolidColorBrush x:Key="Primary" Color="#8756BF"/>
+ <SolidColorBrush x:Key="OnPrimary" Color="#FFFFFF"/>
+ <SolidColorBrush x:Key="AccentSoft" Color="#3D2B50"/>
+ <SolidColorBrush x:Key="HoverSurface" Color="#342740"/>
+ <SolidColorBrush x:Key="SelectedSurface" Color="#48325E"/>
+ <SolidColorBrush x:Key="GridHeader" Color="#31253C"/>
+ <SolidColorBrush x:Key="RowLine" Color="#382C44"/>
+ <SolidColorBrush x:Key="RowAlt" Color="#271F30"/>
+ <SolidColorBrush x:Key="ProgressTrack" Color="#43354F"/>
+ <SolidColorBrush x:Key="InputSelection" Color="#A376DD"/>
+ <SolidColorBrush x:Key="MarqueeFill" Color="#36D7AFFB"/>
+ <SolidColorBrush x:Key="DangerInk" Color="#FFACBC"/>
+ <SolidColorBrush x:Key="DangerAction" Color="#A24362"/>
+ <SolidColorBrush x:Key="HeaderInk" Color="#FFF6FF"/>
+ <SolidColorBrush x:Key="HeaderMuted" Color="#D7C7E4"/>
+ <SolidColorBrush x:Key="HeaderControl" Color="#19E8CFFF"/>
+ <SolidColorBrush x:Key="HeaderBorder" Color="#48E0BDF9"/>
+ <SolidColorBrush x:Key="GlassBorder" Color="#634B78"/>
+ <SolidColorBrush x:Key="ScrollThumb" Color="#6E587D"/>
+ <SolidColorBrush x:Key="SunInk" Color="#FFCB89"/>
+ <SolidColorBrush x:Key="MoonInk" Color="#CDB3FF"/>
+ <SolidColorBrush x:Key="MonitorInk" Color="#B3C8F4"/>
+ <LinearGradientBrush x:Key="HeaderFill" StartPoint="0,0" EndPoint="1,1">
+  <GradientStop Color="#21182A" Offset="0"/>
+  <GradientStop Color="#30233F" Offset=".58"/>
+  <GradientStop Color="#221B30" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="GlassSurface" StartPoint="0,0" EndPoint="1,1">
+  <GradientStop Color="#D2332740" Offset="0"/>
+  <GradientStop Color="#B5241C2F" Offset=".58"/>
+  <GradientStop Color="#D32C2136" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="GlassSelection" StartPoint="0,0" EndPoint="1,1">
+  <GradientStop Color="#F1503B65" Offset="0"/>
+  <GradientStop Color="#EC3C2B50" Offset=".58"/>
+  <GradientStop Color="#F6443359" Offset="1"/>
+ </LinearGradientBrush>
+</ResourceDictionary>

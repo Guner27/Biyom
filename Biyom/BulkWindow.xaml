@@ -1,0 +1,39 @@
+<Window x:Class="Biyom.BulkWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Toplu dosya ekle" Width="740" Height="635" MinWidth="630" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13"
+ Style="{StaticResource UtilityWindow}">
+ <DockPanel Margin="20">
+  <StackPanel DockPanel.Dock="Top">
+   <TextBlock Text="HTTP veya HTTPS bağlantılarını yapıştırın ya da bir metin dosyası seçin." TextWrapping="Wrap"/>
+   <TextBox x:Name="LinkBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="95" Margin="0,6,0,8" MaxLength="262144" TextChanged="Links_Changed"/>
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+    <Button Content="Metin Dosyası Aç…" Click="Import_Click"/>
+    <Button Content="Listeyi Güncelle" Click="Preview_Click"/>
+    <Button Content="Tümünü Seç" Click="SelectAll_Click"/>
+    <Button Content="Seçimi Kaldır" Click="ClearAll_Click"/>
+   </StackPanel>
+   <TextBlock x:Name="ResultSummary" Margin="0,3,0,8" TextWrapping="Wrap"/>
+  </StackPanel>
+  <StackPanel DockPanel.Dock="Bottom">
+   <StackPanel Orientation="Horizontal" Margin="0,10,0,8">
+    <TextBlock Text="Kuyruk" VerticalAlignment="Center" Margin="0,0,8,0"/>
+    <ComboBox x:Name="QueueBox" Width="150" Padding="6" DisplayMemberPath="Name" SelectedValuePath="Name"/>
+    <TextBlock Text="Klasör" VerticalAlignment="Center" Margin="14,0,8,0"/>
+    <TextBox x:Name="FolderBox" Width="240" ToolTip="Boş bırakılırsa kayıt klasörü dosya türüne göre seçilir."/>
+    <Button Content="Seç…" Click="Browse_Click" Margin="6,0,0,0"/>
+   </StackPanel>
+   <TextBlock Text="Klasörü boş bırakırsanız Biyom her dosya için türüne göre kayıt klasörünü seçer." Margin="0,0,0,8" TextWrapping="Wrap"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="Vazgeç" IsCancel="True"/>
+    <Button x:Name="LaterButton" Content="Seçilenleri Kuyruğa Ekle" Click="Later_Click"/>
+    <Button x:Name="StartButton" Content="Seçilenleri Başlat" Click="Start_Click" Margin="0"/>
+   </StackPanel>
+  </StackPanel>
+  <ListBox x:Name="Files" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+   <ListBox.ItemTemplate><DataTemplate>
+    <CheckBox IsChecked="{Binding Include, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="4" ToolTip="{Binding Address}">
+     <StackPanel><TextBlock Text="{Binding FileName}" FontWeight="SemiBold"/><TextBlock Text="{Binding Host}" Foreground="{DynamicResource Muted}"/></StackPanel>
+    </CheckBox>
+   </DataTemplate></ListBox.ItemTemplate>
+  </ListBox>
+ </DockPanel>
+</Window>

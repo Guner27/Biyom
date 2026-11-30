@@ -1,0 +1,96 @@
+<Window x:Class="Biyom.ProgressWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Biyom · İndirme ilerlemesi" Icon="Assets/biyom.ico"
+ Width="652" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+ WindowStyle="None" AllowsTransparency="True" ShowInTaskbar="True" Background="Transparent"
+ FontFamily="Segoe UI" FontSize="13" Foreground="{DynamicResource Ink}" UseLayoutRounding="True"
+ AutomationProperties.AutomationId="TransferProgressWindow" PreviewKeyDown="Window_PreviewKeyDown">
+ <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="{StaticResource TransferWindowRadius}">
+  <StackPanel Margin="22,15,22,19">
+   <DockPanel Margin="0,0,0,15" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button Content="−" Click="Minimize_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="Simge durumuna küçült"/>
+     <Button Content="×" Click="Close_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="Pencereyi kapat"/>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Image Source="Assets/biyom.png" Width="31" Height="31" Margin="0,0,9,0"/>
+     <TextBlock Text="{Binding DisplayStatus}" AutomationProperties.AutomationId="TransferStage" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </StackPanel>
+   </DockPanel>
+   <DockPanel Margin="0,0,0,15">
+    <Image DockPanel.Dock="Left" Source="{Binding DisplayCategory, Converter={StaticResource FileIcon}}" Width="43" Height="43" Margin="0,0,12,0"/>
+    <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" Margin="14,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <TextBlock Text="{Binding FileName}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+     TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/>
+   </DockPanel>
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="65"/></Grid.ColumnDefinitions>
+    <ProgressBar AutomationProperties.AutomationId="OverallProgress" AutomationProperties.Name="Toplam ilerleme"
+     Maximum="100" Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}"
+     Style="{StaticResource TransferBar}" Height="13"/>
+    <TextBlock Grid.Column="1" Text="{Binding ProgressText}" AutomationProperties.AutomationId="OverallProgressText"
+     HorizontalAlignment="Right" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
+   </Grid>
+   <Grid Margin="0,10,0,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <TextBlock>
+     <Run Text="İndirilen  " Foreground="{DynamicResource Muted}"/><Run Text="{Binding ReceivedText, Mode=OneWay}" FontWeight="SemiBold"/>
+    </TextBlock>
+    <TextBlock Grid.Column="1" HorizontalAlignment="Center">
+     <Run Text="Kalan  " Foreground="{DynamicResource Muted}"/><Run Text="{Binding RemainingText, Mode=OneWay}" FontWeight="SemiBold"/>
+    </TextBlock>
+    <TextBlock Grid.Column="2" Text="{Binding SpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
+   </Grid>
+   <TextBlock Text="{Binding Error}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
+    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Error}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+   </TextBlock>
+   <Border Height="1" Background="{DynamicResource Line}" Margin="0,14,0,12"/>
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button x:Name="PauseButton" AutomationProperties.Name="Durdur" Click="Pause_Click" MinHeight="39" MinWidth="104">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/duraklat.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="Durdur"/></StackPanel>
+     </Button>
+     <Button x:Name="ResumeButton" AutomationProperties.Name="Devam Et" Click="Resume_Click" MinHeight="39" MinWidth="104" Style="{StaticResource PrimaryButton}" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/devam-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="Devam Et"/></StackPanel>
+     </Button>
+     <Button x:Name="CancelButton" AutomationProperties.Name="İptal Et" Click="Cancel_Click" MinHeight="39" MinWidth="96" Margin="0">
+      <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/iptal-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="İptal Et"/></StackPanel>
+     </Button>
+    </StackPanel>
+    <Button x:Name="DetailsButton" Content="Ayrıntıları Gizle" Click="Details_Click" MinHeight="39" MinWidth="132" HorizontalAlignment="Left"/>
+   </DockPanel>
+   <StackPanel x:Name="Details" Margin="0,13,0,0">
+    <TextBlock x:Name="PartSummary" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7"/>
+    <Border x:Name="PartTable" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" ClipToBounds="True">
+     <DataGrid x:Name="PartRows" AutomationProperties.AutomationId="TransferPartRows" AutoGenerateColumns="False" IsReadOnly="True"
+      CanUserAddRows="False" CanUserReorderColumns="False" CanUserSortColumns="False" CanUserResizeColumns="False" CanUserResizeRows="False"
+      MaxHeight="174" RowHeight="31" GridLinesVisibility="None" BorderThickness="0" Background="Transparent"
+      RowBackground="Transparent" AlternatingRowBackground="{DynamicResource RowAlt}" Foreground="{DynamicResource Ink}"
+      HeadersVisibility="Column" EnableRowVirtualization="True">
+      <DataGrid.ColumnHeaderStyle><Style TargetType="DataGridColumnHeader">
+       <Setter Property="Background" Value="{DynamicResource GridHeader}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+       <Setter Property="Padding" Value="8,7"/><Setter Property="FontWeight" Value="SemiBold"/>
+      </Style></DataGrid.ColumnHeaderStyle>
+      <DataGrid.Resources><Style TargetType="DataGridCell"><Setter Property="Padding" Value="7,0"/>
+       <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="Transparent"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell">
+        <Border Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style></DataGrid.Resources>
+      <DataGrid.Columns>
+       <DataGridTemplateColumn Header="Parça / Akış" Width="120"><DataGridTemplateColumn.CellTemplate>
+        <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/></DataTemplate>
+       </DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTextColumn Header="İndirilen" Binding="{Binding Bytes}" Width="153"/>
+       <DataGridTextColumn Header="Durum" Binding="{Binding Status}" Width="128"/>
+       <DataGridTemplateColumn Header="İlerleme" Width="*"><DataGridTemplateColumn.CellTemplate>
+        <DataTemplate><ProgressBar Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}" Height="6" Style="{StaticResource TransferBar}"/></DataTemplate>
+       </DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      </DataGrid.Columns>
+     </DataGrid>
+    </Border>
+   </StackPanel>
+   <CheckBox x:Name="ShowCompletionBox" AutomationProperties.AutomationId="ShowDownloadCompletion" Content="İndirme tamamlandı iletişim kutusunu göster"
+    VerticalContentAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,15,0,0"/>
+  </StackPanel>
+ </Border>
+</Window>

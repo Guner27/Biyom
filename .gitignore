@@ -1,0 +1,12 @@
+﻿**/bin/
+**/obj/
+**/test-data/
+Browser.Tests/edge-profile*/
+.vs/
+*.user
+Uygulama/
+.biyom-backups/
+
+work/
+*.pem
+*.crx

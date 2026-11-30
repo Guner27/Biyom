@@ -1,0 +1,23 @@
+<Window x:Class="Biyom.RenameWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Yeniden adlandır" Icon="Assets/biyom.ico"
+ Width="440" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+ WindowStyle="None" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False"
+ Foreground="{DynamicResource Ink}" FontFamily="Segoe UI" FontSize="13">
+ <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+  CornerRadius="{StaticResource TransferWindowRadius}" Padding="22,17,22,19">
+  <StackPanel>
+   <TextBlock Text="Yeniden adlandır" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,14"/>
+   <Label Content="Dosya adı" Target="{Binding ElementName=FileStem}" Style="{StaticResource FieldLabel}"/>
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Right" x:Name="ExtensionLabel" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{DynamicResource Muted}"/>
+    <TextBox x:Name="FileStem" MinHeight="40"/>
+   </DockPanel>
+   <TextBlock x:Name="ErrorLabel" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,8,0,0"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,15,0,0">
+    <Button Content="İptal" IsCancel="True" MinWidth="83"/>
+    <Button x:Name="SaveDownloadName" Content="Kaydet" IsDefault="True" Click="Save_Click"
+     MinWidth="93" Margin="0" Style="{StaticResource PrimaryButton}"/>
+   </StackPanel>
+  </StackPanel>
+ </Border>
+</Window>

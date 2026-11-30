@@ -1,0 +1,182 @@
+﻿using Biyom.Bridge;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+
+namespace Biyom;
+
+public static class YoutubeDownload
+{
+    public static async Task RunAsync(DownloadJob job, CancellationToken token, Action checkpoint)
+    {
+        if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
+            throw new IOException("Geçersiz medya adresi.");
+        string root = AppContext.BaseDirectory;
+        string ffmpeg = YoutubeTools.Tool(root, "ffmpeg");
+        string format = YoutubeTools.FormatSelector(job.VideoHeight, job.Container, job.AudioBitrate, job.VideoId, job.AudioId);
+        string work = DownloadStorage.YoutubeFolder(job);
+        Directory.CreateDirectory(work);
+
+        DownloadStorage.RequireSpace(job.Folder, 0);
+        job.Received = 0;
+        job.Total = null;
+        job.MediaTracks = [];
+        job.StopSpeedMeasurement();
+        SetStage("Kaynak bilgisi alınıyor");
+        (long? sourceBytes, long? mp3Bytes) estimate;
+        using (var lookup = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            lookup.CancelAfter(TimeSpan.FromSeconds(45));
+            try { estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            { throw new IOException("Medya boyutu sorgusu zaman aşımına uğradı. Devam Et ile yeniden deneyin."); }
+        }
+        long existing = DownloadStorage.WorkBytes(work);
+        long outputReserve = (estimate.mp3Bytes ?? estimate.sourceBytes) is long size ? checked(size + size / 20) : existing;
+        long sourceRemaining = Math.Max(0, (estimate.sourceBytes ?? 0) - existing);
+        DownloadStorage.RequireSpace(job.Folder, checked(sourceRemaining + outputReserve));
+
+        // MPEG-2 MP3 audio tops out at 160 kbps. Use a sample rate supported by MPEG-1 for both output choices.
+        string[] outputOptions = job.Container == "mp3"
+            ? ["--extract-audio", "--audio-format", "mp3", "--audio-quality", job.AudioBitrate.ToString(CultureInfo.InvariantCulture) + "K",
+                "--postprocessor-args", "ExtractAudio+ffmpeg_o:-ar 48000"]
+            : ["--merge-output-format", job.Container, "--remux-video", job.Container];
+
+        string[] args = [
+            "--ffmpeg-location", Path.GetDirectoryName(ffmpeg)!, "-f", format,
+            ..YoutubeTools.ExtractorArgs(job.StreamMime),
+            ..outputOptions,
+            "--newline", "--progress", "--progress-delta", "0.5",
+            "--progress-template", "download:BIYOM-PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(info.format_id)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
+            "--progress-template", "postprocess:BIYOM-POST:%(progress.postprocessor)s",
+            "--print", "after_move:filepath", "-o", Path.Combine(work.Replace("%", "%%"), "video.%(ext)s"), "--", job.Url
+        ];
+        using var process = Process.Start(YoutubeTools.StartInfo(root, args))!;
+        using var cancel = token.Register(StopProcess);
+        job.Status = "İndiriliyor";
+        job.Error = "";
+        job.Total = estimate.sourceBytes;
+        SetStage(job.Container == "mp3" ? "Ses indiriliyor" : "Medya indiriliyor");
+        checkpoint();
+
+        string? result = null;
+        IOException? spaceError = null;
+        var lastSpaceCheck = Stopwatch.StartNew();
+        var tracks = new Dictionary<string, MediaTrackProgress>();
+        await Task.WhenAll(ReadOutputAsync(process.StandardOutput, reportsFinalPath: true),
+            ReadOutputAsync(process.StandardError, reportsFinalPath: false), process.WaitForExitAsync());
+        token.ThrowIfCancellationRequested();
+        if (spaceError is not null) throw spaceError;
+        if (process.ExitCode != 0)
+            throw new IOException($"Medya indirmesi tamamlanamadı (araç çıkış kodu: {process.ExitCode}).");
+        if (result is null || !result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase) || !File.Exists(result) || new FileInfo(result).Length == 0 ||
+                !string.Equals(Path.GetExtension(result), "." + job.Container, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
+
+        string stem = Path.GetFileNameWithoutExtension(DownloadEngine.SafeName(job.FileName));
+        string destination = Path.Combine(job.Folder, stem + "." + job.Container);
+        for (int number = 1; ; number++)
+        {
+            try { File.Move(result, destination, overwrite: false); break; }
+            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination))
+            { destination = Path.Combine(job.Folder, $"{stem} ({number}).{job.Container}"); }
+        }
+        job.FinalPath = destination;
+        job.FileName = Path.GetFileName(destination);
+        job.Received = new FileInfo(destination).Length;
+        job.Total = job.Received;
+        job.StopSpeedMeasurement();
+        job.TransferStage = "";
+        job.IsProcessing = false;
+        job.Status = "Tamamlandı";
+        job.Refresh();
+        checkpoint();
+
+        try { DownloadStorage.RemoveYoutubeParts(job); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { DownloadStorage.Log(job, ex, "youtube-cleanup"); }
+
+        void SetStage(string stage, bool processing = false)
+        {
+            if (stage == job.TransferStage && processing == job.IsProcessing) return;
+            job.TransferStage = stage;
+            job.IsProcessing = processing;
+            job.Refresh();
+        }
+
+        void ReportProgress(string[] values)
+        {
+            if (values.Length != 8 || values[4] is not ("downloading" or "finished")) return;
+            bool finished = values[4] == "finished";
+            bool audioOnly = job.Container == "mp3" || values[2] == "none";
+            bool videoOnly = !audioOnly && values[3] == "none";
+            string label = audioOnly ? "Ses" : videoOnly ? "Görüntü" : "Ses ve görüntü";
+            string trackId = values[5] is "" or "NA" ? label : values[5];
+            tracks.TryGetValue(trackId, out var previous);
+            long? total = MediaTrackProgress.ParseBytes(values[1]) ?? previous?.Total;
+            long received = MediaTrackProgress.ParseBytes(values[0]) ?? (finished ? total : previous?.Received) ?? 0;
+            if (finished) total = received > 0 ? received : total;
+            else if (total is not null && total < received) total = received;
+            long fragmentCount = MediaTrackProgress.ParseBytes(values[7]) ?? previous?.FragmentCount ?? 0;
+            long fragmentIndex = finished && fragmentCount > 0 ? fragmentCount :
+                MediaTrackProgress.ParseBytes(values[6]) ?? previous?.FragmentIndex ?? 0;
+            tracks[trackId] = new(label, received, total, finished, fragmentIndex, fragmentCount);
+            job.MediaTracks = tracks.Values.ToArray();
+            job.Received = job.MediaTracks.Sum(track => track.Received);
+            bool allTrackSizesKnown = job.MediaTracks.All(track => track.Total is > 0) &&
+                (tracks.Count > 1 || !videoOnly && !audioOnly || job.Container == "mp3");
+            job.Total = allTrackSizesKnown ? job.MediaTracks.Sum(track => track.Total!.Value) :
+                estimate.sourceBytes > job.Received ? estimate.sourceBytes : null;
+            // The first report for a track can include bytes resumed from disk.
+            if (previous is null) job.BeginSpeedMeasurement();
+            else job.SampleSpeed();
+            if (!job.IsProcessing)
+                SetStage(finished ? label + " alındı" : label + " indiriliyor");
+            job.Refresh();
+        }
+
+        void StopProcess()
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+
+        async Task ReadOutputAsync(StreamReader reader, bool reportsFinalPath)
+        {
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                if (line.StartsWith("BIYOM-PROGRESS:", StringComparison.Ordinal))
+                {
+                    ReportProgress(line["BIYOM-PROGRESS:".Length..].Split('|'));
+                    if (lastSpaceCheck.ElapsedMilliseconds < 500 || spaceError is not null) continue;
+                    lastSpaceCheck.Restart();
+                    try
+                    {
+                        long written = DownloadStorage.WorkBytes(work);
+                        DownloadStorage.RequireSpace(job.Folder, Math.Max(outputReserve, written));
+                    }
+                    catch (IOException ex)
+                    {
+                        spaceError = ex;
+                        StopProcess();
+                    }
+                }
+                else if (line.StartsWith("BIYOM-POST:", StringComparison.Ordinal))
+                {
+                    job.StopSpeedMeasurement();
+                    if (line.Contains("ExtractAudio", StringComparison.Ordinal)) SetStage("MP3 oluşturuluyor", processing: true);
+                    else if (line.Contains("Merger", StringComparison.Ordinal)) SetStage("Ses ve görüntü birleştiriliyor", processing: true);
+                    else if (line.Contains("Remux", StringComparison.Ordinal)) SetStage("Video biçimi hazırlanıyor", processing: true);
+                    else if (!job.IsProcessing) SetStage("Dosya hazırlanıyor", processing: true);
+                }
+                else if (reportsFinalPath && Path.IsPathFullyQualified(line) && File.Exists(line))
+                {
+                    result = Path.GetFullPath(line);
+                }
+            }
+        }
+    }
+}
+
+
