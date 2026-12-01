@@ -1,4 +1,4 @@
-﻿/* Shared by the content script and service worker. No page scripts are injected. */
+/* Shared by the content script and service worker. No page scripts are injected. */
 (() => {
   const supported = new Set(['video/mp4','video/webm','video/ogg','video/x-matroska']);
   function describe(value, mime = '') {
@@ -6,7 +6,8 @@
     try { url = new URL(value); } catch { return null; }
     if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.href.length > 8192) return null;
     const pathname = url.pathname.toLowerCase();
-    if (/\.(m3u8|mpd|m4s|ts)$/.test(pathname)) return null;
+    if (/\.(m3u8|mpd|m4s|m4f|cmfv|cmfa|ts)$/.test(pathname) ||
+        /\/(?:init(?:[-_.][^/]*)?|(?:chunk|frag(?:ment)?|seg(?:ment)?)[-_.]?\d+[^/]*)\.mp4$/.test(pathname)) return null;
     mime = (mime || '').split(';')[0].trim().toLowerCase();
     if (mime && !supported.has(mime) && mime !== 'application/octet-stream') return null;
     if (!supported.has(mime)) {
@@ -25,7 +26,8 @@
     try { url = new URL(value); } catch { return null; }
     if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.href.length > 8192) return null;
     const kind = (mime || '').split(';')[0].trim().toLowerCase();
-    const hls = /\.m3u8$/i.test(url.pathname) || ['application/vnd.apple.mpegurl','application/x-mpegurl','audio/mpegurl'].includes(kind);
+    if (kind === 'text/html' || kind === 'application/xhtml+xml') return null;
+    const hls = /\.m3u8$/i.test(url.pathname) || ['application/vnd.apple.mpegurl','application/x-mpegurl','application/mpegurl','audio/mpegurl','audio/x-mpegurl'].includes(kind);
     const dash = /\.mpd$/i.test(url.pathname) || kind === 'application/dash+xml';
     return hls || dash ? {url:url.href, mime:hls?'application/vnd.apple.mpegurl':'application/dash+xml',
       name:url.pathname.split('/').pop().slice(0,100), stream:hls?'HLS':'DASH'} : null;
@@ -37,6 +39,18 @@
     // A blob URL can represent several tracks. Never silently pick an unrelated request.
     const candidates = [...new Map([...(direct ? [direct] : []),...seen].map(v=>[v.url,v])).values()];
     return {direct:direct || null, candidates, streams:observed.filter(v=>v.stream)};
+  }
+  function qualityGroups(options) {
+    const groups = new Map();
+    for (const option of options) {
+      if (!groups.has(option.height)) groups.set(option.height, []);
+      groups.get(option.height).push(option);
+    }
+    const compatible = option => /^(?:avc[13]|h264)(?:\.|$)/i.test(option.videoCodec ?? '');
+    return [...groups.values()].map(group => group.sort((a,b) =>
+      Number(b.hasAudio !== false) - Number(a.hasAudio !== false) ||
+      Number(compatible(b)) - Number(compatible(a)) ||
+      (b.frameRate || 0) - (a.frameRate || 0)));
   }
   function youtubePage(value) {
     try {
@@ -56,7 +70,7 @@
   function isFilePath(pathname) {
     return /\.(?:zip|rar|7z|tar|gz|bz2|xz|pdf|doc[xm]?|xls[xm]?|ppt[xm]?|txt|csv|epub|odt|mp3|wav|m4a|flac|mp4|mkv|webm|mov|avi|msi|exe|msix|appx|iso|dmg|apk|bin)$/i.test(pathname);
   }
-  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,youtubePage,isFilePath});
+  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,qualityGroups,youtubePage,isFilePath});
 })();
 
 

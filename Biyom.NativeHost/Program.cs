@@ -1,4 +1,4 @@
-﻿using Biyom.Bridge;
+using Biyom.Bridge;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
@@ -18,14 +18,26 @@ try
     if (request.Action is "inspect-youtube" or "inspect-stream")
     {
         bool stream = request.Action == "inspect-stream";
-        var options = await YoutubeTools.InspectAsync(Path.GetDirectoryName(executable)!, request.Url, timeout.Token, stream ? request.Mime : "");
-        var video = stream ? options.Video.Where(option => option.VideoId.Length > 0).ToArray() : options.Video;
-        int[] audio = stream ? [] : options.AudioBitrates;
+        string root = Path.GetDirectoryName(executable)!;
+        VideoOption[] video = [];
+        int[] audio = [];
+        if (stream)
+        {
+            try { video = await StreamManifest.InspectAsync(request.Url, request.Mime, request.SourcePage, timeout.Token); }
+            catch (InvalidDataException) { throw; }
+            catch (Exception ex) when (ex is NotSupportedException or System.Net.Http.HttpRequestException or IOException) { }
+        }
+        if (video.Length == 0)
+        {
+            var options = await YoutubeTools.InspectAsync(root, request.Url, timeout.Token, stream ? request.Mime : "", request.SourcePage);
+            video = stream ? options.Video.Where(option => option.VideoId.Length > 0).ToArray() : options.Video;
+            if (!stream) audio = options.AudioBitrates;
+        }
         bool found = video.Length > 0 || audio.Length > 0;
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
             Options: video, AudioBitrates: audio);
     }
-    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.6).");
+    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.8).");
     else
     {
         using var pipe = new NamedPipeClientStream(".", Protocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

@@ -9,8 +9,6 @@ namespace Biyom;
 
 public sealed partial class DownloadEngine
 {
-    private const long MaxHttpRangeSize = 32L * 1024 * 1024;
-
     private sealed class ParallelRange(int first, int end)
     {
         internal int First { get; } = first;
@@ -88,7 +86,10 @@ public sealed partial class DownloadEngine
         var active = new List<ParallelRange>();
         TaskCompletionSource scheduleChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int capacity = limits.WorkerCapacity(job, responseHost);
-        int blocksPerRange = Math.Min((int)Math.Max(1, MaxHttpRangeSize / chunkSize), (missing + capacity - 1) / capacity);
+        // Split the remaining work into long requests sized for the available connection limit.
+        // The smaller durable disk checkpoints are independent of the HTTP request size.
+        int blocksPerRange = (missing + capacity - 1) / capacity;
+        int minimumDonorTail = Math.Max(2, (blocksPerRange + 3) / 4);
         int workers = Math.Min(NetworkSettings.MaxConnections, missing);
         await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => WorkAsync()));
         token.ThrowIfCancellationRequested();
@@ -137,7 +138,8 @@ public sealed partial class DownloadEngine
             }
 
             ParallelRange? donor = null;
-            int largestTail = 1;
+            // Keep a busy connection on small tails so moving a few blocks costs no extra request.
+            int largestTail = minimumDonorTail - 1;
             foreach (var candidate in active)
             {
                 int tail = candidate.End - candidate.NextBlock;

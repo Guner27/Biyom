@@ -20,26 +20,12 @@
     .preview img,.preview canvas{display:block;width:100%;height:100%;object-fit:cover}
     .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
     .title{font-size:15px;line-height:1.3;font-weight:650;margin:1px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-    .close,.back{background:#fbffff;border:1px solid #c5dde1;border-radius:8px}
-    .close{flex:none;width:26px;height:26px;font-size:18px;line-height:1}.back{align-self:flex-start;padding:4px 8px}
-    .close:hover,.back:hover{background:#e0f0f3}
-    .format{display:flex;align-items:center;gap:8px;font-size:12px;color:#35585e}
-    .format select{background:white;border:1px solid #c1d9dc;border-radius:7px;padding:4px 7px;cursor:pointer}
-    .group{border-top:1px solid #c8dee2;padding-top:8px}.group+.group{margin-top:10px}
-    .group-title{font-size:11px;font-weight:650;color:#35585e;margin:0 0 6px}
-    .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-    .choice{min-width:0;display:flex;align-items:flex-start;gap:6px;padding:6px;text-align:left;border-radius:9px;background:#faffff;
-      border-color:#c7dde1;font-weight:650;line-height:1.3;color:#17363d}
-    .choice:hover{border-color:#689ca3;background:#e1f1f3}
-    .badge{flex:none;font-size:10px;letter-spacing:.03em;border-radius:5px;padding:3px 5px;background:#d6e9ec;color:#19454c}
-    .choice[data-output=audio] .badge{background:#efdefb;color:#563272}
-    .choice[data-output=stream] .badge{background:#fae9d5;color:#69491e}
-    .choice-body{min-width:0;align-self:center}.choice-detail{display:block;color:#45626a;font-size:10px;font-weight:500;margin-top:3px}
+    .close{flex:none;width:26px;height:26px;font-size:18px;line-height:1;background:#fbffff;border:1px solid #c5dde1;border-radius:8px}
+    .close:hover{background:#e0f0f3}
     .status{font-size:11px;color:#395a60}.status:empty{display:none}
   `;
   const overlayStyle = new CSSStyleSheet();
-  overlayStyle.replaceSync(style);
-  const fileTypes = {'video/mp4':'MP4','video/webm':'WEBM','video/ogg':'OGG','video/x-matroska':'MKV'};
+  overlayStyle.replaceSync(style + AkisMediaCards.styles);
   async function send(message) {
     try { return await chrome.runtime.sendMessage(message); }
     catch {
@@ -74,11 +60,11 @@
     panel.setAttribute('aria-labelledby','video-title');
     button.setAttribute('aria-controls',panel.id);
     shadow.append(button,panel);
-    const item = {host,button,panel,video,busy:false,open:false,epoch:0,refreshing:false,lastKey:'',youtube:null};
+    const item = {host,button,panel,video,busy:false,open:false,epoch:0,refreshing:false,lastKey:''};
     panel.hidden=true;
     function close(refocus=false) {
       if(!item.open)return;
-      item.open=false;item.epoch++;panel.hidden=true;button.setAttribute('aria-expanded','false');
+      item.open=false;item.epoch++;cards.reset();panel.hidden=true;button.setAttribute('aria-expanded','false');
       if(refocus)button.focus();
     }
     item.close=close;
@@ -115,115 +101,64 @@
     }
     const previewLoaded=()=>{if(item.open)updatePreview();};
     video.addEventListener('loadeddata',previewLoaded);
-    const list=document.createElement('div');
+    const choices=document.createElement('div');
     const status=document.createElement('div');status.className='status';status.setAttribute('role','status');
-    const container=document.createElement('select');
-    container.setAttribute('aria-label','Video çıktı biçimi');
-    for (const ext of ['mkv','mp4']) { const option=document.createElement('option');option.value=ext;option.textContent=ext.toUpperCase();container.append(option); }
-    const formatLabel=document.createElement('label');formatLabel.className='format';
-    formatLabel.append('Video biçimi ',container);
-    const back=document.createElement('button');
-    back.type='button';back.className='back';back.textContent='← Video kaynakları';back.hidden=true;
-    back.addEventListener('click',event=>{
-      if(!event.isTrusted || item.busy)return;
-      item.epoch++;item.stream=null;item.youtube=null;void refresh(true);
-    });
-    container.addEventListener('change',()=>{
-      if(item.youtube) render(item.youtube);
-    });
-    panel.replaceChildren(preview,intro,back,formatLabel,list,status);formatLabel.hidden=true;
-    async function refresh(force=false) {
-      if(!item.open || item.busy || item.refreshing)return;
+    const cards=AkisMediaCards.createList(choices,{send,onDownload:download,onUpdate:schedule,
+      preferredFormat:AkisMedia.youtubePage(location.href)?'mkv':'mp4'});
+    panel.replaceChildren(preview,intro,choices,status);
+
+    async function refresh() {
+      if (!item.open || item.busy || item.refreshing) return;
       const page=AkisMedia.youtubePage(location.href);
       const selected=sources(video);
       const key=page||selected.url;
-      if(item.lastKey!==key){item.youtube=null;item.stream=null;item.nextInspect=0;item.lastKey=key;formatLabel.hidden=true;list.replaceChildren();status.textContent='Kaynaklar aranıyor…';updatePreview();}
+      if (item.lastKey!==key) {
+        item.lastKey=key;
+        cards.reset('Kaliteler hazırlanıyor…');
+        status.textContent='';
+        updatePreview();
+      }
+      if (page) {
+        cards.setSources([{youtube:true,url:page}]);
+        return;
+      }
       const epoch=item.epoch;
-      back.hidden=!item.stream;
       item.refreshing=true;
       try {
-        let result;
-        if(page || item.stream) {
-          if(item.youtube && !force)return;
-          if(!force && (item.stream || Date.now()<(item.nextInspect||0)))return;
-          item.nextInspect=Date.now()+15000;
-          result=item.stream ? await send({type:'AKIS_STREAM_FORMATS',url:item.stream.url}) :
-            await send({type:'AKIS_YOUTUBE_FORMATS',url:page});
-        } else result=await send({type:'AKIS_RESOLVE',...selected});
-        if(!item.open||epoch!==item.epoch||key!==(AkisMedia.youtubePage(location.href)||sources(video).url))return;
-        if(!result?.ok){status.textContent=result?.message||'Kaynaklar alınamadı.';return;}
-        if(page || item.stream)item.youtube=result;
-        render(result);
-      } finally { item.refreshing=false; if(item.open && epoch!==item.epoch) void refresh(true); }
-    }
-    function render(result) {
-        const page=AkisMedia.youtubePage(location.href);
-        const selection=page || item.stream?.url;
-        const videos=selection?(result.options||[]):[];
-        const audio=page?(result.audioBitrates||[]).filter(rate=>[320,256].includes(rate)):[];
-        const choices=selection?[...audio.map(rate=>({height:0,audioBitrate:rate,label:`MP3 · ${rate} kbps`})),
-          ...videos.filter(option=>!option.container || option.container===container.value)]:
-          [...(result.candidates||[]),...(result.streams||[])];
-        formatLabel.hidden=!videos.length;
-        const signature=JSON.stringify([selection,selection?container.value:null,choices]);
-        if(item.signature===signature && list.childElementCount)return;
-        item.signature=signature;list.replaceChildren();
-        status.textContent=choices.length ? '':
-          (selection?'Bu video biçimi için seçenek bulunamadı.':'Henüz uygun kaynak bulunamadı. Videoyu oynatıp kalitesini değiştirin.');
-        const groups=new Map();
-        const ordered=[...choices].sort((a,b)=>Number(!!a.audioBitrate)-Number(!!b.audioBitrate));
-        for(const media of ordered){
-          const kind=media.audioBitrate?'audio':media.stream?'stream':'video';
-          if(!groups.has(kind)){
-            const group=document.createElement('section');group.className='group';
-            const heading=document.createElement('h3');heading.className='group-title';
-            heading.textContent={video:'Video',audio:'Ses',stream:'Yayın kaynakları'}[kind];
-            const grid=document.createElement('div');grid.className='choices';group.append(heading,grid);
-            list.append(group);groups.set(kind,grid);
-          }
-          const choice=document.createElement('button');choice.type='button';choice.className='choice';
-          choice.dataset.output=kind;
-          const badge=document.createElement('span');badge.className='badge';
-          badge.textContent=media.audioBitrate?'MP3':media.stream|| (selection?container.value.toUpperCase():fileTypes[media.mime]||'VİDEO');
-          const body=document.createElement('span');body.className='choice-body';
-          const [quality,...metadata]=selection && !media.audioBitrate?media.label.split(' · '):[];
-          body.textContent=media.audioBitrate?`${media.audioBitrate} kbps`:media.stream?'Kaliteleri göster':quality||media.name;
-          const info=metadata.join(' · ')||(media.stream?media.name:media.size?`${(media.size/1048576).toFixed(1)} MB`:'');
-          if(info){
-            const detail=document.createElement('span');detail.className='choice-detail';detail.textContent=info;body.append(detail);
-          }
-          choice.append(badge,body);
-          choice.addEventListener('click',event=>{
-            if(!event.isTrusted||item.busy)return;
-            event.preventDefault();event.stopPropagation();
-            if(!selection && media.stream){
-              item.epoch++;item.stream=media;item.youtube=null;list.replaceChildren();status.textContent='Yayın kaliteleri aranıyor…';void refresh(true);return;
-            }
-            void download(selection?{...media,type:page?'AKIS_YOUTUBE_DOWNLOAD':'AKIS_STREAM_DOWNLOAD',url:selection,
-              container:media.audioBitrate?'mp3':container.value}:media);
-          });groups.get(kind).append(choice);
-        }
-        schedule();
+        const result=await send({type:'AKIS_RESOLVE',...selected});
+        if (!item.open || epoch!==item.epoch || key!==(AkisMedia.youtubePage(location.href)||sources(video).url)) return;
+        if (!result?.ok) { cards.reset(result?.message || 'Medya seçenekleri alınamadı.'); return; }
+        const files=(result.candidates||[]).map(file=>file.url===selected.url && video.videoHeight>0 ?
+          {...file,height:video.videoHeight} : file);
+        const streams=result.streams||[];
+        const linked=streams.find(stream=>stream.url===selected.url || stream.members?.includes(selected.url));
+        cards.setSources([...files,...(linked?[linked,...streams.filter(stream=>stream!==linked)]:streams)]);
+      } finally {
+        item.refreshing=false;
+        if (item.open && epoch!==item.epoch) void refresh();
+      }
     }
     item.refresh=refresh;
     overlays.set(video,item);
-    async function download(media) {
-      item.busy=true;status.textContent="Biyom'a gönderiliyor…";
+
+    async function download(request,button,event) {
+      if (!event.isTrusted || item.busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      item.busy=true;button.disabled=true;status.textContent="Biyom'a gönderiliyor…";
       try {
-        const result=await send(media.type?
-          {type:media.type,url:media.url,height:media.height,container:media.container,audioBitrate:media.audioBitrate,
-            videoId:media.videoId,audioId:media.audioId,title:mediaTitle(video)}:
-          {type:'AKIS_DOWNLOAD',url:media.url,mime:media.mime,title:mediaTitle(video)});
-        if(item.open)status.textContent=result?.message||'Aktarım yanıtı alınamadı.';
-      } finally { item.busy=false; }
+        const result=await send({...request,title:mediaTitle(video)});
+        if (item.open) status.textContent=result?.message||'Aktarım yanıtı alınamadı.';
+      } finally { item.busy=false;button.disabled=false; }
     }
     button.setAttribute('aria-expanded','false');
     button.addEventListener('click',event=>{
       if(!event.isTrusted)return;
       event.preventDefault();event.stopPropagation();
       if(item.open){close();return;}
-      item.open=true;item.epoch++;panel.hidden=false;button.setAttribute('aria-expanded','true');
-      updatePreview();schedule();void refresh(true);
+      item.open=true;item.epoch++;item.lastKey='';status.textContent='';
+      panel.hidden=false;button.setAttribute('aria-expanded','true');
+      updatePreview();schedule();void refresh();
     });
     const outside=event=>{if(item.open&&!event.composedPath().includes(host))close();};
     document.addEventListener('pointerdown',outside,true);

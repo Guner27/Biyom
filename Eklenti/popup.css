@@ -8,5 +8,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #006a5b;outline-offse
 #refresh-overlay{display:block;margin-top:7px}
 #page-files{background:#006a5b;border-color:#006a5b;color:white}
 #page-files:hover{background:#087e6c}
-#sources button,#file-list button{display:block;width:100%;margin:4px 0;overflow-wrap:anywhere}
+#file-list button{display:block;width:100%;margin:4px 0;overflow-wrap:anywhere}
 #file-list{margin:0 0 12px}.hint{color:#465e64;font-size:12px}
+h2{font-size:14px;margin:14px 0 5px}
+#status:empty{display:none}

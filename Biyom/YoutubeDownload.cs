@@ -1,4 +1,4 @@
-﻿using Biyom.Bridge;
+using Biyom.Bridge;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -7,6 +7,14 @@ namespace Biyom;
 
 public static class YoutubeDownload
 {
+    private static bool MissingFragment(string line) =>
+        line.Contains("[download]", StringComparison.Ordinal) && line.Contains("Skipping fragment", StringComparison.OrdinalIgnoreCase) ||
+        line.StartsWith("ERROR:", StringComparison.Ordinal) && line.Contains("fragment", StringComparison.OrdinalIgnoreCase) &&
+            line.Contains("not found, unable to continue", StringComparison.OrdinalIgnoreCase) ||
+        line.StartsWith("[hls @", StringComparison.Ordinal) &&
+            line.Contains("failed too many times, skipping", StringComparison.OrdinalIgnoreCase) ||
+        line.StartsWith("[dash @", StringComparison.Ordinal) && line.Contains("Failed to open fragment", StringComparison.OrdinalIgnoreCase);
+
     public static async Task RunAsync(DownloadJob job, CancellationToken token, Action checkpoint)
     {
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
@@ -27,7 +35,7 @@ public static class YoutubeDownload
         using (var lookup = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
             lookup.CancelAfter(TimeSpan.FromSeconds(45));
-            try { estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime); }
+            try { estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime, job.SourcePage); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             { throw new IOException("Medya boyutu sorgusu zaman aşımına uğradı. Devam Et ile yeniden deneyin."); }
         }
@@ -44,7 +52,9 @@ public static class YoutubeDownload
 
         string[] args = [
             "--ffmpeg-location", Path.GetDirectoryName(ffmpeg)!, "-f", format,
-            ..YoutubeTools.ExtractorArgs(job.StreamMime),
+            ..YoutubeTools.ExtractorArgs(job.StreamMime, job.Url, job.SourcePage),
+            "--continue", "--abort-on-unavailable-fragments", "--fragment-retries", "3",
+            "--downloader-args", "ffmpeg_i:-xerror",
             ..outputOptions,
             "--newline", "--progress", "--progress-delta", "0.5",
             "--progress-template", "download:BIYOM-PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(info.format_id)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
@@ -61,12 +71,20 @@ public static class YoutubeDownload
 
         string? result = null;
         IOException? spaceError = null;
+        bool incomplete = false;
         var lastSpaceCheck = Stopwatch.StartNew();
         var tracks = new Dictionary<string, MediaTrackProgress>();
         await Task.WhenAll(ReadOutputAsync(process.StandardOutput, reportsFinalPath: true),
             ReadOutputAsync(process.StandardError, reportsFinalPath: false), process.WaitForExitAsync());
         token.ThrowIfCancellationRequested();
         if (spaceError is not null) throw spaceError;
+        if (incomplete)
+        {
+            // A downloader that reached the end with a missing segment may already have written an output.
+            if (result is not null && result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                File.Delete(result);
+            throw new IOException("Yayının bir parçası alınamadı. Devam Et ile yeniden deneyin.");
+        }
         if (process.ExitCode != 0)
             throw new IOException(F("Medya indirmesi tamamlanamadı (araç çıkış kodu: {0}).", process.ExitCode));
         if (result is null || !result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar,
@@ -74,28 +92,7 @@ public static class YoutubeDownload
                 !string.Equals(Path.GetExtension(result), "." + job.Container, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
-        string stem = Path.GetFileNameWithoutExtension(DownloadEngine.SafeName(job.FileName));
-        string destination = Path.Combine(job.Folder, stem + "." + job.Container);
-        for (int number = 1; ; number++)
-        {
-            try { File.Move(result, destination, overwrite: false); break; }
-            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination))
-            { destination = Path.Combine(job.Folder, $"{stem} ({number}).{job.Container}"); }
-        }
-        job.FinalPath = destination;
-        job.FileName = Path.GetFileName(destination);
-        job.Received = new FileInfo(destination).Length;
-        job.Total = job.Received;
-        job.StopSpeedMeasurement();
-        job.TransferStage = "";
-        job.IsProcessing = false;
-        job.Status = "Tamamlandı";
-        job.Refresh();
-        checkpoint();
-
-        try { DownloadStorage.RemoveYoutubeParts(job); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { DownloadStorage.Log(job, ex, "youtube-cleanup"); }
+        Publish(job, result, checkpoint);
 
         void SetStage(string stage, bool processing = false)
         {
@@ -146,7 +143,9 @@ public static class YoutubeDownload
         {
             while (await reader.ReadLineAsync() is { } line)
             {
-                if (line.StartsWith("BIYOM-PROGRESS:", StringComparison.Ordinal))
+                if (MissingFragment(line))
+                    incomplete = true;
+                else if (line.StartsWith("BIYOM-PROGRESS:", StringComparison.Ordinal))
                 {
                     ReportProgress(line["BIYOM-PROGRESS:".Length..].Split('|'));
                     if (lastSpaceCheck.ElapsedMilliseconds < 500 || spaceError is not null) continue;
@@ -176,6 +175,32 @@ public static class YoutubeDownload
                 }
             }
         }
+    }
+
+    internal static void Publish(DownloadJob job, string result, Action checkpoint)
+    {
+        string stem = Path.GetFileNameWithoutExtension(DownloadEngine.SafeName(job.FileName));
+        string destination = Path.Combine(job.Folder, stem + "." + job.Container);
+        for (int number = 1; ; number++)
+        {
+            try { File.Move(result, destination, overwrite: false); break; }
+            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination))
+            { destination = Path.Combine(job.Folder, $"{stem} ({number}).{job.Container}"); }
+        }
+        job.FinalPath = destination;
+        job.FileName = Path.GetFileName(destination);
+        job.Received = new FileInfo(destination).Length;
+        job.Total = job.Received;
+        job.StopSpeedMeasurement();
+        job.TransferStage = "";
+        job.IsProcessing = false;
+        job.Status = "Tamamlandı";
+        job.Refresh();
+        checkpoint();
+
+        try { DownloadStorage.RemoveYoutubeParts(job); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { DownloadStorage.Log(job, ex, "youtube-cleanup"); }
     }
 }
 

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -34,13 +34,11 @@ public static partial class YoutubeTools
         foreach(var arg in arguments)start.ArgumentList.Add(arg);
         return start;
     }
-    public static YoutubeOptions ParseOptions(string json)
+    public static YoutubeOptions ParseOptions(string json, bool allowSourceQuality = false)
     {
         using var document=JsonDocument.Parse(json);
         var root=document.RootElement;
-        if ((root.TryGetProperty("is_live",out var live) && live.ValueKind==JsonValueKind.True) ||
-            Field(root, "live_status") is "is_live" or "is_upcoming")
-            throw new InvalidDataException("Canlı yayınlar bu sürümde desteklenmiyor.");
+        EnsureOnDemand(root);
         if(!root.TryGetProperty("formats",out var formats)) return new([], []);
         var available = formats.EnumerateArray()
             .Where(f => !f.TryGetProperty("has_drm", out var drm) || drm.ValueKind != JsonValueKind.True).ToArray();
@@ -48,19 +46,26 @@ public static partial class YoutubeTools
             .Select(f=>f.TryGetProperty("height",out var height)&&height.TryGetInt32(out var number)?number:0)
             .Where(h=>h>0&&h<=8640).Distinct().OrderByDescending(h=>h).Take(32)
             .Select(h=>new VideoOption(h,h+"p · ses + görüntü")).ToArray();
-        var tracks = DescribeTracks(available);
+        var tracks = DescribeTracks(available, allowSourceQuality);
         return new(tracks.Length > 0 ? tracks : video, available.Any(f => HasCodec(f, "acodec")) ? [..Mp3Bitrates] : []);
 
         static bool HasCodec(JsonElement format, string key) => format.TryGetProperty(key, out var codec) &&
             codec.ValueKind == JsonValueKind.String && codec.GetString() is { Length: > 0 } name && name != "none";
     }
-    public static async Task<YoutubeOptions> InspectAsync(string root, string url, CancellationToken token, string manifest = "")
-        => ParseOptions(await ReadInfoAsync(root, url, token, manifest: manifest));
+    private static void EnsureOnDemand(JsonElement root)
+    {
+        if ((root.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True) ||
+            Field(root, "live_status") is "is_live" or "is_upcoming")
+            throw new InvalidDataException("Canlı yayınlar bu sürümde desteklenmiyor.");
+    }
+
+    public static async Task<YoutubeOptions> InspectAsync(string root, string url, CancellationToken token, string manifest = "", string sourcePage = "")
+        => ParseOptions(await ReadInfoAsync(root, url, token, manifest: manifest, sourcePage: sourcePage), manifest.Length > 0);
 
     public static async Task<(long? SourceBytes, long? Mp3Bytes)> EstimateSizeAsync(
-        string root, string url, string format, int audioBitrate, CancellationToken token, string manifest = "")
+        string root, string url, string format, int audioBitrate, CancellationToken token, string manifest = "", string sourcePage = "")
     {
-        using var document = JsonDocument.Parse(await ReadInfoAsync(root, url, token, format, manifest));
+        using var document = JsonDocument.Parse(await ReadInfoAsync(root, url, token, format, manifest, sourcePage));
         var video = document.RootElement;
         long? mp3Bytes = audioBitrate > 0 && video.TryGetProperty("duration", out var duration) &&
             duration.ValueKind == JsonValueKind.Number && duration.TryGetDouble(out double seconds) && seconds > 0 && double.IsFinite(seconds)
@@ -87,10 +92,10 @@ public static partial class YoutubeTools
             return null;
         }
     }
-    private static async Task<string> ReadInfoAsync(string root,string url,CancellationToken token,string? format = null,string manifest = "")
+    private static async Task<string> ReadInfoAsync(string root,string url,CancellationToken token,string? format = null,string manifest = "",string sourcePage = "")
     {
         if (!IsVideoPage(url) && !IsManifest(url, manifest)) throw new ArgumentException("Geçersiz medya adresi.");
-        string[] extractor = ExtractorArgs(manifest);
+        string[] extractor = ExtractorArgs(manifest, url, sourcePage);
         string[] arguments = format is null
             ? [..extractor, "--dump-single-json", "--skip-download", "--", url]
             : [..extractor, "--dump-single-json", "--skip-download", "-f", format, "--", url];
@@ -100,17 +105,25 @@ public static partial class YoutubeTools
         var stderr=process.StandardError.ReadToEndAsync(token);
         await process.WaitForExitAsync(token);
         var output=await stdout;var error=await stderr;
-        if(process.ExitCode!=0)throw new IOException("YouTube kaynakları çözülemedi: "+error[..Math.Min(900,error.Length)]);
+        if (process.ExitCode != 0)
+        {
+            if (error.Contains("DRM protected", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Bu medya DRM korumalı.");
+            if (error.Contains("HTTP Error 403", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("HTTP Error 410", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Yayın adresi artık erişilebilir değil. Videoyu tarayıcıda yeniden açıp tekrar deneyin.");
+            throw new IOException("Medya kaynakları çözülemedi. Videoyu oynatıp tekrar deneyin.");
+        }
         if(output.Length>8*1024*1024)throw new InvalidDataException("Video bilgisi beklenenden büyük.");
         return output;
     }
-    public static bool IsOutputSelection(int height, string? container, int audioBitrate) => container == "mp3"
+    public static bool IsOutputSelection(int height, string? container, int audioBitrate, bool allowSourceQuality = false) => container == "mp3"
         ? height == 0 && Mp3Bitrates.Contains(audioBitrate)
-        : audioBitrate == 0 && height is > 0 and <= 8640 && container is "mkv" or "mp4";
+        : audioBitrate == 0 && (height is > 0 and <= 8640 || allowSourceQuality && height == 0) && container is "mkv" or "mp4";
 
     public static string FormatSelector(int height, string container, int audioBitrate = 0, string videoId = "", string audioId = "")
     {
-        if (!IsOutputSelection(height, container, audioBitrate) || !ValidTracks(videoId, audioId, audioBitrate))
+        if (!IsOutputSelection(height, container, audioBitrate, allowSourceQuality: videoId is { Length: > 0 }) || !ValidTracks(videoId, audioId, audioBitrate))
             throw new ArgumentException("Kalite seçimi geçersiz.");
         if (videoId.Length > 0)
         {

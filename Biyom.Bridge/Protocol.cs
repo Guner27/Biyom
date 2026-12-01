@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -6,9 +6,9 @@ using System.Text.Json;
 
 namespace Biyom.Bridge;
 
-public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "");
+public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "");
 public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null);
-public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "");
+public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "");
 
 public static class Protocol
 {
@@ -39,17 +39,35 @@ public static class Protocol
     }
     public static void Validate(BrowserRequest request)
     {
+        if (request.Referer != "" &&
+            (request.Action != "download" || request.Mime != "video/mp4" ||
+             !TryFileUri(request.Referer, out var referer) || !TryFileUri(request.Url, out var targetUri) ||
+             referer!.Fragment.Length != 0 || referer.Scheme == "https" && targetUri!.Scheme == "http"))
+            throw new ArgumentException("Video kaynak başlığı geçersiz.");
+        bool localSelection = !string.IsNullOrEmpty(request.StreamKey);
+        if (localSelection && (request.Action != "download-stream" || !StreamManifest.ValidKey(request.StreamKey) ||
+            request.VideoId != "" || request.AudioId != "" || request.HlsVideoPlaylist != "" || request.HlsAudioPlaylist != ""))
+            throw new ArgumentException("Yerel yayın seçimi geçersiz.");
+        bool hlsSelection = request.HlsVideoPlaylist != "" || request.HlsAudioPlaylist != "";
+        if (hlsSelection &&
+            (request.Action != "download-stream" || request.Mime != "application/vnd.apple.mpegurl" ||
+             request.Height <= 0 || request.VideoId != "" || request.AudioId != "" ||
+             !TryFileUri(request.HlsVideoPlaylist, out _) ||
+             request.HlsAudioPlaylist != "" && !TryFileUri(request.HlsAudioPlaylist, out _)))
+            throw new ArgumentException("HLS yayın seçimi geçersiz.");
         if (request.Action is "ping" or "show") return;
         if (request.Action is "inspect-youtube" or "download-youtube" or "inspect-stream" or "download-stream") {
             bool stream = request.Action is "inspect-stream" or "download-stream";
             if (stream ? !YoutubeTools.IsManifest(request.Url, request.Mime) : !YoutubeTools.IsVideoPage(request.Url))
                 throw new ArgumentException("Geçerli bir YouTube video sayfası veya HLS/DASH manifesti gerekiyor.");
+            if (stream && (request.Cookie != "" || request.SourcePage != "" && !TryFileUri(request.SourcePage, out _)))
+                throw new ArgumentException("Yayın sayfası geçersiz.");
             if (request.Action is "download-youtube" or "download-stream" &&
-                (!YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate) ||
+                (!YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate, allowSourceQuality: stream) ||
                  !YoutubeTools.ValidTracks(request.VideoId, request.AudioId, request.AudioBitrate) ||
-                 (stream && (request.VideoId.Length == 0 || request.AudioBitrate != 0)) ||
+                 (stream && (request.VideoId.Length == 0 && !hlsSelection && !localSelection || request.AudioBitrate != 0)) ||
                  !Guid.TryParse(request.RequestId,out _) || request.Title is null || request.Title.Length>512))
-                throw new ArgumentException("YouTube kalite seçimi geçersiz.");
+                throw new ArgumentException("Medya kalite seçimi geçersiz.");
             return;
         }
         if (request.Action == "offer-batch")

@@ -18,7 +18,11 @@ async Task Verify(string name, Func<Task> test)
     await test(); passed++; Console.WriteLine("PASS " + name);
 }
 DownloadJob Job(string route) => new() { Url = server.Url + route, Folder = root, FileName = "test.bin" };
-void EqualFile(DownloadJob job, byte[] expected) => Check(SHA256.HashData(File.ReadAllBytes(job.FinalPath)).SequenceEqual(SHA256.HashData(expected)), "Dosya hash eşleşmedi.");
+void EqualFile(DownloadJob job, byte[] expected)
+{
+    using var file = File.OpenRead(job.FinalPath);
+    Check(SHA256.HashData(file).SequenceEqual(SHA256.HashData(expected)), "Dosya hash eşleşmedi.");
+}
 IEnumerable<(long Start, long End)> DataRanges(string path, int skip = 0) => server.Hits.Skip(skip)
     .Where(hit => hit.Path == path && hit.Range is not ("" or "bytes=0-0"))
     .Select(hit =>
@@ -274,6 +278,63 @@ await Verify("Uzun HTTP aralıkları daha az istekle doğru çıktıyı üretir"
         part.Status == "Hazır" && part.Percent == 100).All(value => value), "Disk kontrol noktalarının aralıkları değişti.");
     Check(!Directory.Exists(DownloadStorage.ChunkFolder(j)), "Tamamlanan parçalar temizlenmedi.");
 });
+await Verify("256 MiB dosya dört bağlantıyla uzun HTTP aralıkları kullanır", async () =>
+{
+    const string path = "/parallel-large";
+    const long span = 64L * 1024 * 1024;
+    var job = Job("parallel-large");
+    job.ConnectionLimit = 4;
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    await engine.RunAsync(job, stop.Token);
+    EqualFile(job, server.Big);
+    var requests = DataRanges(path).ToArray();
+    int totalRequests = server.Hits.Count(hit => hit.Path == path);
+    Console.WriteLine($"ÖLÇÜM 256 MiB · {totalRequests} toplam istek · {requests.Length} veri aralığı");
+    var initial = Enumerable.Range(0, 4).Select(index => (Start: index * span, End: (index + 1) * span - 1));
+    Check(requests.Length is >= 4 and <= 6 && requests.Take(4).OrderBy(range => range.Start).SequenceEqual(initial),
+        "İlk dört aralık bağlantı sınırına göre planlanmadı veya gereksiz ek istek açıldı.");
+    Check(totalRequests == requests.Length + 2 && server.PeakParallel <= 4,
+        "Hazırlık istekleri veya eşzamanlı bağlantılar beklenen sınırı aştı.");
+    File.Delete(job.FinalPath);
+});
+await Verify("256 MiB dosyada duraklatma dört tamamlanan bloğu sonraki oturumda kullanır", async () =>
+{
+    const string path = "/parallel-large-pause";
+    const long block = 4L * 1024 * 1024;
+    var job = Job("parallel-large-pause");
+    job.ConnectionLimit = 4;
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    using (var first = new DownloadEngine())
+    {
+        var transfer = first.RunAsync(job, stop.Token);
+        string folder = DownloadStorage.ChunkFolder(job);
+        while (!transfer.IsCompleted &&
+               (!Directory.Exists(folder) || Directory.EnumerateFiles(folder, "*.part").Take(4).Count() < 4))
+            await Task.Delay(20);
+        stop.Cancel();
+        try { await transfer; throw new Exception("Büyük dosya duraklamadan tamamlandı."); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    var initial = DataRanges(path).ToArray();
+    long saved = DownloadEngine.RestoreProgress(job);
+    Check(initial.Length == 4 && saved == 4 * block, "Her HTTP aralığının ilk doğrulanan bloğu saklanmadı.");
+    int before = server.Hits.Count;
+    server.ResumeLargeRequests();
+    var reopened = new DownloadJob { Id = job.Id, Url = job.Url, Folder = job.Folder, FileName = job.FileName, ConnectionLimit = 4 };
+    using var replacement = new DownloadEngine();
+    using var retryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    await replacement.RunAsync(reopened, retryTimeout.Token);
+    EqualFile(reopened, server.Big);
+    var resumed = DataRanges(path, before).ToArray();
+    int resumedRequests = server.Hits.Skip(before).Count(hit => hit.Path == path);
+    Console.WriteLine($"ÖLÇÜM Devam · {saved / 1048576} MiB korundu · {resumedRequests} toplam istek · {resumed.Length} veri aralığı");
+    Check(resumed.Length == 4 && resumedRequests == 5 &&
+        resumed.Sum(range => range.End - range.Start + 1) == server.Big.Length - saved &&
+        !resumed.Any(request => initial.Any(range => request.Start < range.Start + block && request.End >= range.Start)),
+        "Devam yalnızca eksik baytları istemedi.");
+    File.Delete(reopened.FinalPath);
+});
 await Verify("Boşalan bağlantı devam eden aralığın kalanını devralır", async () =>
 {
     var job = Job("parallel-rebalance");
@@ -465,6 +526,36 @@ await Verify("Oturum başlığı yalnızca doğrudan HTTPS isteğinde kullanıl�
     Check(firstCookie == "test_session=fixture" && redirectedCookie is null, "Oturum ilk istekten dışarı taşındı.");
     Check(!System.Text.Json.JsonSerializer.Serialize(job).Contains("test_session"), "Oturum diske kaydedilebilir hale geldi.");
 });
+await Verify("Tarayıcıdan alınan MP4 Referer ilk istekte kullanılır ve yönlendirmeye taşınmaz", async () =>
+{
+    const string page = "https://player.test/watch/1";
+    const string target = "https://cdn.test/protected.mp4";
+    var seen = new List<(string Url,string? Referer)>();
+    using var transfer = new DownloadEngine(new FixtureHandler(request =>
+    {
+        string url = request.RequestUri!.AbsoluteUri;
+        seen.Add((url,request.Headers.Referrer?.AbsoluteUri));
+        if (url == target && request.Headers.Referrer?.AbsoluteUri != page)
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        if (url == target)
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+            redirect.Headers.Location = new Uri("https://archive.test/result.mp4");
+            return redirect;
+        }
+        var file = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(server.Data) };
+        file.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+        return file;
+    }),new FixtureHandler(_ => throw new Exception("Tarayıcı çerezi gönderildi.")));
+    var job = new DownloadJob { Url = target, Folder = root, FileName = "referer.mp4", MediaOnly = true };
+    try { await transfer.RunAsync(job, CancellationToken.None); throw new Exception("Referer olmadan 403 bekleniyordu."); }
+    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden) { }
+    job.Referer = page;
+    await transfer.RunAsync(job, CancellationToken.None);
+    EqualFile(job,server.Data);
+    Check(seen.SequenceEqual(new[] {(target,(string?)null),(target,page),("https://archive.test/result.mp4",null)}),
+        "Referer yalnızca eşleşen ilk medya adresine gitmedi.");
+});
 await Verify("Oturum yerine gelen HTML bir arşiv olarak kaydedilmez", async () =>
 {
     var job = Job("login");
@@ -645,12 +736,21 @@ sealed class TestServer : IAsyncDisposable
     readonly ConcurrentBag<Task> handlers = new();
     public byte[] Data { get; } = Enumerable.Range(0, 1024 * 1024).Select(i => (byte)(i * 31 % 251)).ToArray();
     public byte[] Large { get; } = Enumerable.Range(0, 21 * 1024 * 1024).Select(i => (byte)(i * 31 % 251)).ToArray();
+    private readonly Lazy<byte[]> big = new(() =>
+    {
+        var data = new byte[256 * 1024 * 1024];
+        new Random(54).NextBytes(data);
+        return data;
+    });
+    public byte[] Big => big.Value;
     public byte[] Replacement { get; } = Enumerable.Repeat((byte)157, 21 * 1024 * 1024).ToArray();
     public ConcurrentQueue<(string Path, string Range, string Validator, DateTimeOffset Time)> Hits { get; } = new();
     private readonly ConcurrentDictionary<string, int> requests = new();
     private readonly object parallelGate = new();
     private readonly TaskCompletionSource donorHeadersSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource donatedRangeRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource resumeLargeRequests = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public void ResumeLargeRequests() => resumeLargeRequests.TrySetResult();
     private int activeParallel;
     public int PeakParallel { get; private set; }
     public bool RangeWasDonated { get; private set; }
@@ -696,7 +796,8 @@ sealed class TestServer : IAsyncDisposable
 
             bool replaced = path == "/parallel-changed" && requestNumber > 2;
             string etag = path == "/changed" || replaced ? "\"v2\"" : "\"v1\"";
-            byte[] data = replaced ? Replacement : path.StartsWith("/parallel") ? Large : path.StartsWith("/rate-") ? Data[..262144] : Data;
+            byte[] data = path is "/parallel-large" or "/parallel-large-pause" ? Big :
+                replaced ? Replacement : path.StartsWith("/parallel") ? Large : path.StartsWith("/rate-") ? Data[..262144] : Data;
             int offset = 0;
             int final = data.Length - 1;
             bool partial = path is not ("/ignore" or "/changed" or "/noetag" or "/parallel-fallback") && range != null && validator == etag;
@@ -706,7 +807,9 @@ sealed class TestServer : IAsyncDisposable
                 offset = int.Parse(bounds[0]);
                 if (bounds[1].Length > 0) final = int.Parse(bounds[1]);
             }
-            bool countParallel = path == "/parallel" && partial && final > offset;
+            bool countParallel = path is "/parallel" or "/parallel-large" && partial && final > offset;
+            bool pauseLarge = path == "/parallel-large-pause" && partial && final > offset &&
+                !resumeLargeRequests.Task.IsCompleted;
             bool rebalance = path == "/parallel-rebalance" && partial && final > offset;
             bool trailer = path is "/parallel-trailer" or "/parallel-trailer-bad" && partial && final > offset;
             if (countParallel)
@@ -736,7 +839,9 @@ sealed class TestServer : IAsyncDisposable
                 response += "\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(response), stop.Token);
                 if (path == "/oversized" || method == "HEAD") return;
-                int end = path == "/truncated" || path == "/drop-once" && requestNumber == 1 ? Math.Min(offset + 32000, final + 1) : final + 1;
+                int end = final + 1;
+                if (pauseLarge) end = Math.Min(offset + 4 * 1024 * 1024, end);
+                if (path == "/truncated" || path == "/drop-once" && requestNumber == 1) end = Math.Min(offset + 32000, end);
                 if (rebalance && offset == 0)
                 {
                     donorHeadersSent.TrySetResult();
@@ -758,6 +863,7 @@ sealed class TestServer : IAsyncDisposable
                     if (trailer) await stream.WriteAsync("\r\n"u8.ToArray(), stop.Token);
                     if (path is "/slow" or "/crash" or "/refresh-old") await Task.Delay(5, stop.Token);
                 }
+                if (pauseLarge) await resumeLargeRequests.Task.WaitAsync(stop.Token);
                 if (trailer)
                 {
                     byte[] hash = path == "/parallel-trailer-bad" && offset == 0 ? new byte[32] :

@@ -1,4 +1,4 @@
-﻿using Biyom.Bridge;
+using Biyom.Bridge;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -154,7 +154,7 @@ public partial class MainWindow : Window
             bool media = youtube || stream || request?.Action == "download";
             string name = media ? MediaName(request!, youtube || stream) : request?.FileName ?? "";
             string format = request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
-                youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {request.Height}p" : "";
+                youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {(request.Height > 0 ? $"{request.Height}p" : "Kaynak kalitesi")}" : "";
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
                 requiredExtension: youtube || stream ? "." + request!.Container : "", formatDescription: format);
@@ -174,9 +174,11 @@ public partial class MainWindow : Window
                 UseServerName = !media && dialog.UseServerName, BrowserRequestId = request?.RequestId ?? "",
                 SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? dialog.Address : "",
                 Cookie = media ? "" : request?.Cookie ?? "", NeedsSession = !media && request?.Cookie.Length > 0,
+                Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "",
                 Youtube = youtube, StreamMime = stream ? request!.Mime : "", VideoHeight = request?.Height ?? 0,
                 AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv",
-                VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? ""
+                VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", StreamKey = request?.StreamKey ?? "",
+                HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
             };
             jobs.Add(job);
             try { PersistJobList(); }
@@ -264,7 +266,23 @@ public partial class MainWindow : Window
         var speedTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TransferRate.SampleInterval };
         speedTimer.Tick += (_, _) => j.RefreshSpeedEstimate();
         speedTimer.Start();
-        try { if(j.UsesMediaTool) await YoutubeDownload.RunAsync(j,cts.Token,SaveState); else await engine.RunAsync(j, cts.Token, SaveState); }
+        try
+        {
+            if (j.UsesNativeStream)
+            {
+                try { await engine.RunStreamAsync(j, AppContext.BaseDirectory, cts.Token, SaveState); }
+                catch (NotSupportedException) when (j.StreamKey.Length == 0 && j.HlsVideoPlaylist.Length > 0)
+                {
+                    var request = new BrowserRequest("download-stream", j.Url, Mime:j.StreamMime, Height:j.VideoHeight,
+                        Container:j.Container, SourcePage:j.SourcePage, HlsVideoPlaylist:j.HlsVideoPlaylist, HlsAudioPlaylist:j.HlsAudioPlaylist);
+                    var resolved = await YoutubeTools.ResolveHlsSelectionAsync(AppContext.BaseDirectory, request, cts.Token);
+                    (j.VideoId, j.AudioId, j.HlsVideoPlaylist, j.HlsAudioPlaylist) = (resolved.VideoId, resolved.AudioId, "", "");
+                    await YoutubeDownload.RunAsync(j, cts.Token, SaveState);
+                }
+            }
+            else if (j.UsesMediaTool) await YoutubeDownload.RunAsync(j, cts.Token, SaveState);
+            else await engine.RunAsync(j, cts.Token, SaveState);
+        }
         catch (OperationCanceledException)
         {
             j.Status = cts.IsCancellationRequested ? "Duraklatıldı" : "Hata";
@@ -273,8 +291,12 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             j.Status = "Hata";
-            j.Error = ex is System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized }
-                ? T("Bağlantı veya oturum süresi dolmuş olabilir. Bağlantıyı Yenile seçeneğini kullanabilirsiniz.") : ex.Message;
+            j.Error = (ex as System.Net.Http.HttpRequestException)?.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Forbidden => T("Sunucu isteği reddetti (HTTP 403). Videoyu tarayıcıda yeniden açıp tekrar deneyin."),
+                System.Net.HttpStatusCode.Unauthorized => T("Sunucu oturum doğrulaması istedi (HTTP 401)."),
+                _ => ex.Message
+            };
             DownloadStorage.Log(j, ex, j.UsesMediaTool ? "media" : "http");
         }
         finally
@@ -282,7 +304,7 @@ public partial class MainWindow : Window
             speedTimer.Stop();
             active.Remove(j.Id); cts.Dispose();
             engine.ForgetLimits(j);
-            if (j.Status == "Tamamlandı") j.Cookie = "";
+            if (j.Status == "Tamamlandı") { j.Cookie = ""; j.Referer = ""; }
             if (cancelled.Remove(j.Id)) Discard(j);
             if (j.Status != "Duraklatıldı") j.ResumeOnSchedule = false;
             j.TransferStage = ""; j.IsProcessing = false; j.StopSpeedMeasurement();

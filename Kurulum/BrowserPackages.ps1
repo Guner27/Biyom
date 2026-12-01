@@ -14,7 +14,7 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | Convert
 $manifest.PSObject.Properties.Remove('key')
 $manifest.PSObject.Properties.Remove('minimum_chrome_version')
 $manifest.incognito = 'not_allowed'
-$manifest.background = @{ scripts = @('media.js', 'background.js', 'files.js') }
+$manifest.background = @{ scripts = @('media.js', 'hls.js', 'quality-cache.js', 'background.js', 'files.js') }
 Add-Member -InputObject $manifest -NotePropertyName browser_specific_settings -NotePropertyValue @{
     gecko = @{
         id = 'biyom@guner27.github.io'
@@ -24,5 +24,5 @@ Add-Member -InputObject $manifest -NotePropertyName browser_specific_settings -N
 }
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 $worker = Join-Path $firefox 'background.js'
-$sourceText = [IO.File]::ReadAllText($worker) -replace "(?m)^importScripts\('(?:media|files)\.js'\);\r?\n", ''
+$sourceText = [IO.File]::ReadAllText($worker) -replace "(?m)^importScripts\('(?:media|hls|quality-cache|files)\.js'\);\r?\n", ''
 [IO.File]::WriteAllText($worker, $sourceText, [Text.UTF8Encoding]::new($false))

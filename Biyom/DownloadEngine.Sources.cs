@@ -74,6 +74,7 @@ public sealed partial class DownloadEngine
         }
         job.Url = replacement.Url;
         job.Cookie = replacement.Cookie;
+        job.Referer = "";
         job.NeedsSession = replacement.Cookie.Length > 0;
         job.ETag = replacement.State?.Tag;
         job.Status = "Duraklatıldı";

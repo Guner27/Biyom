@@ -1,4 +1,4 @@
-﻿using System.Windows.Automation;
+using System.Windows.Automation;
 using System.IO;
 using System.Net.Http;
 using Biyom.Bridge;
@@ -10,6 +10,11 @@ using System.Text;
 using System.Text.Json;
 
 string root = Path.GetFullPath(args.First());
+if (args.Contains("--stream-fixtures"))
+{
+    await NativeStreamSmoke.RunAsync(root);
+    return;
+}
 string host = Path.Combine(root, "Uygulama", "Kopru", "Biyom.NativeHost.exe");
 string app = Path.Combine(root, "Uygulama", "Biyom.exe");
 string testRoot = Path.Combine(root, "Biyom.Bridge.Tests", "test-data", Guid.NewGuid().ToString("N"));
@@ -139,9 +144,39 @@ await Verify("DASH için video ve ses parçası, codec, dil ve çıktı biçimi"
         """);
     var mp4 = options.Video.Single(option => option.Container == "mp4");
     Check(mp4 is { Height: 720, VideoId: "v-1", AudioId: "a-1" } && mp4.Label.Contains("60 FPS") &&
-        mp4.Label.Contains("Ses tr") && mp4.Label.Contains("2 MB"), "Medya bilgisi veya parça seçimi eksik.");
+        mp4.Label.Contains("Türkçe ses") && mp4.Label.Contains("2 MB") && mp4.Label.Contains("H.264 · AAC") &&
+        mp4.FrameRate == 60 && mp4.VideoCodec == "avc1" && mp4.HasAudio, "Medya bilgisi veya parça seçimi eksik.");
     Check(YoutubeTools.FormatSelector(720, "mp4", videoId: mp4.VideoId, audioId: mp4.AudioId) ==
         "bv*[format_id=\"v-1\"]+ba[format_id=\"a-1\"]", "Ses ve görüntü seçim komutu yanlış.");
+    return Task.CompletedTask;
+});
+await Verify("Manifest isteğinde referans başlığı kaynakla sınırlı", () =>
+{
+    const string mime = "application/vnd.apple.mpegurl";
+    const string source = "https://player.test/course?id=2#video";
+    Check(YoutubeTools.ExtractorArgs(mime, "https://player.test/video/index.m3u8", source)[^1] ==
+        "https://player.test/course?id=2", "Aynı sitede referans eksik.");
+    Check(YoutubeTools.ExtractorArgs(mime, "https://cdn.test/video/index.m3u8", source)[^1] ==
+        "https://player.test/", "Farklı siteye sayfa yolu aktarıldı.");
+    Check(!YoutubeTools.ExtractorArgs(mime, "http://cdn.test/video/index.m3u8", source).Contains("--referer"),
+        "HTTPS referansı güvensiz bağlantıya aktarıldı.");
+    return Task.CompletedTask;
+});
+await Verify("MP4 Referer alanı ve tarayıcı HLS seçimi protokolde doğrulanır", () =>
+{
+    var request = new BrowserRequest("download", "https://cdn.test/video.mp4", "Video", "video/mp4",
+        Guid.NewGuid().ToString(), Referer:"https://player.test/watch");
+    Protocol.Validate(request);
+    var preview = new BrowserRequest("download-stream", "https://cdn.test/master.m3u8", "Video", "application/vnd.apple.mpegurl",
+        Guid.NewGuid().ToString(), Height:720, Container:"mp4", HlsVideoPlaylist:"https://cdn.test/high.m3u8");
+    Protocol.Validate(preview);
+    foreach (var invalid in new[] {request with { Referer = "file:///etc/private" },
+        request with { Url = "http://cdn.test/video.mp4" }, request with { Mime = "video/webm" },
+        preview with { VideoId = "mixed" }, preview with { HlsAudioPlaylist = "file:///etc/private" }})
+    {
+        try { Protocol.Validate(invalid); throw new Exception("Geçersiz tarayıcı alanı kabul edildi."); }
+        catch (ArgumentException) { }
+    }
     return Task.CompletedTask;
 });
 await Verify("MKV/MP4 seçiminde seçilen çözünürlük", () => {

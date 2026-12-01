@@ -1,32 +1,44 @@
-﻿const status = document.getElementById('status');
+const status = document.getElementById('status');
 document.getElementById('check').addEventListener('click',async event => {
   event.target.disabled = true;
   try { const result = await chrome.runtime.sendMessage({type:'AKIS_PING'}); status.textContent=result.message; }
   catch { status.textContent='Eklenti bağlantısı kesildi. Sayfayı yenileyin.'; }
   finally { event.target.disabled=false; }
 });
+async function sendDownload(message, button) {
+  button.disabled = true;
+  status.textContent = 'Biyom’a gönderiliyor…';
+  try {
+    const reply = await chrome.runtime.sendMessage(message);
+    status.textContent = reply.message;
+  } catch {
+    status.textContent = 'Aktarım başarısız. Bağlantıyı denetleyin.';
+  } finally { button.disabled = false; }
+}
+
+const cardStyle=new CSSStyleSheet();
+cardStyle.replaceSync(AkisMediaCards.styles);
+document.adoptedStyleSheets=[...document.adoptedStyleSheets,cardStyle];
+
 (async () => {
-  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-  if (!tab?.id) return;
-  if(AkisMedia.youtubePage(tab.url)){
-    document.getElementById('sources').textContent='YouTube video ve MP3 seçenekleri için oynatıcının üstündeki İndir düğmesini kullanın.';
-    return;
-  }
-  const result = await chrome.runtime.sendMessage({type:'AKIS_TAB_SOURCES',tabId:tab.id});
-  if (!result.candidates?.length) { document.getElementById('sources').textContent='Henüz dosya görülmedi. Videoyu oynatıp bu pencereyi yeniden açın.'; return; }
-  for (const media of result.candidates) {
-    const button = document.createElement('button'); button.textContent=media.name+' · '+media.mime.replace('video/','');
-    button.title=new URL(media.url).host;
-    button.addEventListener('click',async () => {
-      button.disabled=true; status.textContent="Biyom'a gönderiliyor…";
-      try {
-        const reply = await chrome.runtime.sendMessage({type:'AKIS_DOWNLOAD',url:media.url,mime:media.mime,title:media.name});
-        status.textContent=reply.message;
-      } catch { status.textContent='Aktarım başarısız. Bağlantıyı denetleyin.'; }
-      finally { button.disabled=false; }
+  const sources=document.getElementById('sources');
+  try {
+    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+    if (!Number.isInteger(tab?.id)) return;
+    const cards=AkisMediaCards.createList(sources,{
+      send: message=>chrome.runtime.sendMessage(message),
+      onDownload: (request,button)=>sendDownload({...request,title:tab.title||'Video'},button)
     });
-    document.getElementById('sources').append(button);
-  }
+    const youtube=AkisMedia.youtubePage(tab.url);
+    if (youtube) {
+      cards.setSources([{youtube:true,tabId:tab.id,url:youtube}]);
+      return;
+    }
+    cards.reset('Kaliteler hazırlanıyor…');
+    const result=await chrome.runtime.sendMessage({type:'AKIS_TAB_SOURCES',tabId:tab.id});
+    if (!result.ok) { cards.reset(result.message || 'Bu sekmedeki medya listesi okunamadı.'); return; }
+    cards.setSources((result.candidates||[]).map(source=>({...source,tabId:tab.id})));
+  } catch { sources.textContent='Bu sekmedeki medya listesi okunamadı.'; }
 })();
 
 (async () => {

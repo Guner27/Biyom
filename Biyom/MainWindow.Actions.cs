@@ -175,6 +175,7 @@ public partial class MainWindow
             GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession,
             Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,
+            StreamKey = original.StreamKey, HlsVideoPlaylist = original.HlsVideoPlaylist, HlsAudioPlaylist = original.HlsAudioPlaylist,
             SpeedLimitKiB = original.SpeedLimitKiB, ConnectionLimit = original.ConnectionLimit,
             Status = needsNewSession ? "Bekletiliyor" : "Kuyrukta"
         };

@@ -29,6 +29,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public string StreamMime { get; set; } = "";
     public string VideoId { get; set; } = "";
     public string AudioId { get; set; } = "";
+    public string StreamKey { get; set; } = "";
+    public string HlsVideoPlaylist { get; set; } = "";
+    public string HlsAudioPlaylist { get; set; } = "";
     [JsonIgnore] public bool UsesMediaTool => Youtube || StreamMime.Length > 0;
     [JsonIgnore] internal string TransferStage { get; set; } = "";
     [JsonIgnore] internal bool IsProcessing { get; set; }
@@ -51,6 +54,7 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public int SpeedLimitKiB { get; set; }
     [JsonIgnore] public string QueueText => HighPriority ? QueueName + " · Yüksek öncelik" : QueueName;
     [JsonIgnore] public string Cookie { get; set; } = "";
+    [JsonIgnore] public string Referer { get; set; } = "";
     public string BrowserRequestId { get; set; } = "";
     public string? ETag { get; set; }
     public long? Total { get; set; }
@@ -68,9 +72,12 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public string SizeText => Total is > 0 ? Format(Total.Value) : "Bilinmiyor";
     [JsonIgnore] public string ReceivedText => Format(Received);
     [JsonIgnore] public string SpeedText => IsTransferring && Speed > 0 ? Format((long)Speed) + "/sn" : "—";
-    [JsonIgnore] public double Percent => Status == "Tamamlandı" ? 100 : Total is > 0 ? Math.Min(99.9, Received * 100d / Total.Value) : 0;
-    [JsonIgnore] public bool IsProgressIndeterminate => Status == "Bağlanıyor" || Status == "İndiriliyor" && (Total is not > 0 || IsProcessing);
-    [JsonIgnore] public string ProgressText => Status == "Tamamlandı" || Total is > 0 && !IsProgressIndeterminate ? $"{Percent:0.0}%" : "—";
+    [JsonIgnore] internal bool UsesNativeStream => StreamKey.Length > 0 || HlsVideoPlaylist.Length > 0;
+    [JsonIgnore] private bool HasStreamProgress => UsesNativeStream && MediaTracks.Any(track => track.FragmentCount > 0);
+    [JsonIgnore] public double Percent => Status == "Tamamlandı" ? 100 : Total is > 0 ? Math.Min(99.9, Received * 100d / Total.Value) :
+        HasStreamProgress ? Math.Min(99.9, MediaTracks.Sum(track => track.FragmentIndex) * 100d / MediaTracks.Sum(track => track.FragmentCount)) : 0;
+    [JsonIgnore] public bool IsProgressIndeterminate => Status == "Bağlanıyor" || Status == "İndiriliyor" && (IsProcessing || Total is not > 0 && !HasStreamProgress);
+    [JsonIgnore] public string ProgressText => Status == "Tamamlandı" || (Total is > 0 || HasStreamProgress) && !IsProgressIndeterminate ? $"{Percent:0.0}%" : "—";
     [JsonIgnore] public string RemainingText
     {
         get
@@ -359,7 +366,7 @@ public sealed partial class DownloadEngine : IDisposable
     }
 
     private async Task<HttpResponseMessage> RequestAsync(string url, long? from, long? to, string? tag,
-        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, IDisposable? initialLease = null)
+        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, IDisposable? initialLease = null, Func<Uri, Uri?>? streamReferer = null)
     {
         var uri = new Uri(url);
         for (int hop = 0; hop <= 12; hop++)
@@ -373,6 +380,12 @@ public sealed partial class DownloadEngine : IDisposable
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 if (from.HasValue) request.Headers.Range = new RangeHeaderValue(from, to);
                 if (tag is not null) request.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(tag));
+                if (hop == 0 && job is { Referer.Length: > 0 } && string.Equals(url, job.Url, StringComparison.Ordinal) &&
+                    Uri.TryCreate(job.Referer, UriKind.Absolute, out var referer) &&
+                    referer.Scheme is "http" or "https" && referer.UserInfo.Length == 0 && referer.Fragment.Length == 0 &&
+                    (uri.Scheme == "https" || referer.Scheme == "http"))
+                    request.Headers.Referrer = referer;
+                if (streamReferer is not null) request.Headers.Referrer = streamReferer(uri);
                 var sender = client;
                 if (hop == 0 && cookie.Length > 0)
                 {

@@ -1,11 +1,96 @@
-﻿importScripts('media.js');
+importScripts('media.js');
+importScripts('hls.js');
+importScripts('quality-cache.js');
 const HOST = 'com.akis.download';
 const PREFIX = 'akis-media:';
 const inPrivateContext = chrome.extension?.inIncognitoContext === true;
 const pending = new Set();
 const sessions = new Map();
 const privateMedia = new Map();
+const quality = AkisQualityCache.create(request => native(request),inPrivateContext ? null : chrome.storage.session);
 const keyFor = (tab,frame,documentId) => PREFIX + tab + ':' + frame + ':' + (documentId || 'unknown');
+const hls = AkisHls.catalog(scope => {
+  const [,tab,frame] = scope.split(':');
+  notify(Number(tab),Number(frame));
+});
+const referrers = new Map();
+const mediaUrls = ['http://*/*','https://*/*'];
+
+function captureReferer(details) {
+  if (details.tabId < 0 || details.method !== 'GET') return;
+  const header = details.requestHeaders?.find(item => item.name.toLowerCase() === 'referer');
+  const referer = httpFileUrl(header?.value);
+  if (!referer || referer.protocol === 'https:' && details.url.startsWith('http:')) return;
+  if (referrers.size >= 384) referrers.delete(referrers.keys().next().value);
+  referrers.set(details.requestId,{url:details.url,tab:details.tabId,frame:details.frameId,
+    documentId:details.documentId,referer:referer.href,time:Date.now()});
+}
+
+if (chrome.webRequest.onSendHeaders) {
+  const filter = {urls:mediaUrls,types:['media','xmlhttprequest','other','main_frame','sub_frame']};
+  try { chrome.webRequest.onSendHeaders.addListener(captureReferer,filter,['requestHeaders','extraHeaders']); }
+  catch { chrome.webRequest.onSendHeaders.addListener(captureReferer,filter,['requestHeaders']); }
+}
+
+function publicMedia({referer,...source}) { return source; }
+
+function grouped(sources,scope) {
+  return AkisHls.sources(sources.map(publicMedia),url => hls.info(scope,url));
+}
+
+function activeDocument(frame) {
+  return !frame.documentLifecycle || frame.documentLifecycle === 'active';
+}
+
+async function streamPage(tabId,frameId,documentId,fallback) {
+  const frame = await chrome.webNavigation.getFrame({tabId,frameId}).catch(() => null);
+  if (frame && (!activeDocument(frame) || frame.documentId && documentId && frame.documentId !== documentId)) return null;
+  return httpFileUrl(frame?.url || fallback)?.href || '';
+}
+
+function streamFormats(scope,source,sourcePage,foreground) {
+  return quality.get(scope.slice(PREFIX.length),{action:'inspect-stream',url:source.url,
+    mime:source.mime,sourcePage},foreground);
+}
+
+async function prepareStream(details,media,scope) {
+  if (!activeDocument(details)) return;
+  const {tabId,frameId,documentId} = details;
+  const sourcePage = await streamPage(tabId,frameId,documentId,details.documentUrl || details.initiator);
+  if (!sourcePage || AkisMedia.youtubePage(sourcePage) ||
+      (!details.documentUrl && AkisMedia.youtubePage((await chrome.tabs.get(tabId).catch(() => null))?.url))) return;
+  if (media.stream === 'HLS') {
+    await hls.prepare(scope,media);
+    if (hls.info(scope,media.url)?.options.length) return;
+    const manifests = await stored(tabId,frameId,documentId);
+    const master = manifests.find(item => item.stream === 'HLS' && item.url !== media.url && AkisHls.masterName(item.name));
+    if (master) await hls.prepare(scope,master);
+  }
+  const current = grouped(await stored(tabId,frameId,documentId),scope);
+  if (!current.some(item => item.url === media.url)) return;
+  if (sourcePage !== await streamPage(tabId,frameId,documentId,details.documentUrl || details.initiator)) return;
+  await streamFormats(scope,media,sourcePage,false);
+}
+
+async function tabMedia(tabId) {
+  const frames = await chrome.webNavigation.getAllFrames({tabId});
+  const current = (frames || []).filter(activeDocument);
+  const lists = await Promise.all(current.map(async frame =>
+    grouped(await stored(tabId,frame.frameId,frame.documentId),keyFor(tabId,frame.frameId,frame.documentId))
+      .map(media => ({...media,frameId:frame.frameId,documentId:frame.documentId}))));
+  return [...new Map(lists.flat().sort((a,b) => a.time-b.time).map(media => [media.url,media])).values()]
+    .sort((a,b) => Number(!!b.hlsMaster)-Number(!!a.hlsMaster) ||
+      Number(!!b.stream)-Number(!!a.stream) || b.time-a.time);
+}
+
+async function popupSource(message,kind) {
+  if (!Number.isInteger(message.tabId) || !Number.isInteger(message.frameId)) return null;
+  const frame = await chrome.webNavigation.getFrame({tabId:message.tabId,frameId:message.frameId});
+  if (!frame || frame.documentId !== message.documentId || !activeDocument(frame)) return null;
+  const source = (await stored(message.tabId,message.frameId,frame.documentId))
+    .find(media => (kind === 'stream' ? media.stream : !media.stream) && media.url === message.url);
+  return source && {source,page:frame.url,scope:keyFor(message.tabId,message.frameId,frame.documentId)};
+}
 const popupSender = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html');
 async function stored(tab, frame, documentId) {
   const key = keyFor(tab,frame,documentId);
@@ -17,17 +102,22 @@ function notify(tab,frame) {
   chrome.tabs.sendMessage(tab,{type:'AKIS_MEDIA_CHANGED'},{frameId:frame}).catch(() => {});
 }
 chrome.webRequest.onHeadersReceived.addListener(details => {
+  const origin = referrers.get(details.requestId);
+  referrers.delete(details.requestId);
   if (details.tabId < 0 || details.method !== 'GET' || ![200,206].includes(details.statusCode)) return;
   const type = details.responseHeaders?.find(h => h.name.toLowerCase() === 'content-type')?.value || '';
-  const media = AkisMedia.describe(details.url,type) || AkisMedia.manifest(details.url,type);
+  const media = AkisMedia.manifest(details.url,type) || AkisMedia.describe(details.url,type);
   if (!media) return;
   const key = keyFor(details.tabId,details.frameId,details.documentId);
+  const referer = media.mime === 'video/mp4' && origin && origin.url === details.url &&
+    origin.tab === details.tabId && origin.frame === details.frameId && origin.documentId === details.documentId &&
+    Date.now()-origin.time < 60000 ? origin.referer : '';
   const previous = sessions.get(key) || Promise.resolve();
   const next = previous.then(async () => {
     const sources = await stored(details.tabId,details.frameId,details.documentId);
     const total = details.responseHeaders?.find(h=>h.name.toLowerCase()==='content-range')?.value?.match(/\/(\d+)$/)?.[1];
     const size = total || details.responseHeaders?.find(h => h.name.toLowerCase() === 'content-length')?.value;
-    const updated = [...sources.filter(v => v.url !== media.url),{...media,size:Number(size)||0,time:Date.now()}].slice(-40);
+    const updated = [...sources.filter(v => v.url !== media.url),{...media,referer,size:Number(size)||0,time:Date.now()}].slice(-40);
     if (inPrivateContext) {
       privateMedia.delete(key);
       privateMedia.set(key,updated);
@@ -36,10 +126,15 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
       await chrome.storage.session.set({[key]:updated});
     }
     notify(details.tabId,details.frameId);
+    if (media.stream && !sources.some(source => source.url === media.url))
+      void prepareStream(details,media,key).catch(() => {});
   }).catch(() => {}).finally(() => { if (sessions.get(key) === next) sessions.delete(key); });
   sessions.set(key,next);
 },{urls:['http://*/*','https://*/*']},['responseHeaders']);
 async function clearTab(tabId) {
+  hls.clear(PREFIX+tabId+':');
+  quality.clear(tabId+':');
+  for (const [id,item] of referrers) if (item.tab === tabId) referrers.delete(id);
   if (inPrivateContext) {
     for (const key of privateMedia.keys()) if (key.startsWith(PREFIX + tabId + ':')) privateMedia.delete(key);
     return;
@@ -108,8 +203,14 @@ async function ensureVideoOverlay(tabId,frameId) {
   const inspect = () => chrome.tabs.sendMessage(tabId,{type:'AKIS_OVERLAY_STATUS'},{frameId});
   const status = await inspect().catch(() => null);
   if (status) return status;
-  await chrome.scripting.executeScript({target:{tabId,frameIds:[frameId]},files:['media.js','content.js']});
+  await chrome.scripting.executeScript({target:{tabId,frameIds:[frameId]},files:['media.js','media-cards.js','content.js']});
   return inspect();
+}
+
+function warmYouTube(details) {
+  const url = AkisMedia.youtubePage(details.url);
+  if (Number.isInteger(details.tabId) && details.tabId >= 0 && url && activeDocument(details))
+    void quality.get(details.tabId+':youtube',{action:'inspect-youtube',url});
 }
 
 function ensureYouTubeOverlay({tabId,frameId = 0,url}) {
@@ -117,12 +218,31 @@ function ensureYouTubeOverlay({tabId,frameId = 0,url}) {
   void ensureVideoOverlay(tabId,frameId).catch(() => {});
 }
 const youtubeNavigation = {url:[{hostSuffix:'youtube.com'},{hostSuffix:'youtube-nocookie.com'},{hostEquals:'youtu.be'}]};
+chrome.webNavigation.onCommitted?.addListener(warmYouTube,youtubeNavigation);
 chrome.webNavigation.onCompleted?.addListener(ensureYouTubeOverlay,youtubeNavigation);
-chrome.webNavigation.onHistoryStateUpdated?.addListener(ensureYouTubeOverlay,youtubeNavigation);
+chrome.webNavigation.onHistoryStateUpdated?.addListener(details => {
+  warmYouTube(details);
+  ensureYouTubeOverlay(details);
+},youtubeNavigation);
+chrome.tabs.onActivated?.addListener(({tabId}) => {
+  void chrome.tabs.get(tabId).then(tab => warmYouTube({tabId,url:tab.url})).catch(() => {});
+});
 chrome.runtime.onInstalled?.addListener(() => {
   void chrome.tabs.query({url:['*://*.youtube.com/*','*://*.youtube-nocookie.com/*']})
-    .then(tabs => tabs.forEach(tab => ensureYouTubeOverlay({tabId:tab.id,url:tab.url}))).catch(() => {});
+    .then(tabs => tabs.forEach(tab => {
+      const details = {tabId:tab.id,url:tab.url};
+      if (tab.active) warmYouTube(details);
+      ensureYouTubeOverlay(details);
+    })).catch(() => {});
 });
+
+async function youtubeSource(message,sender,popup) {
+  if (!popup) return validatedYoutubePage(message.url,sender);
+  if (!Number.isInteger(message.tabId)) return null;
+  const tab = await chrome.tabs.get(message.tabId);
+  const current = AkisMedia.youtubePage(tab.url);
+  return current === AkisMedia.youtubePage(message.url) ? current : null;
+}
 
 chrome.runtime.onMessage.addListener((message,sender,reply) => {
   if (sender.id !== chrome.runtime.id) return false;
@@ -139,51 +259,85 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
     if (message?.type === 'AKIS_BROWSER_FILE' && popup)
       return handoffBrowserDownload(message.id,false);
     if (message?.type === 'AKIS_TAB_SOURCES' && popup && Number.isInteger(message.tabId)) {
-      const entries = inPrivateContext ? [...privateMedia] : Object.entries(await chrome.storage.session.get(null));
-      const all = entries.filter(([k]) => k.startsWith(PREFIX+message.tabId+':')).flatMap(([,v])=>v);
-      return {ok:true,candidates:[...new Map(all.filter(v=>!v.stream&&Date.now()-v.time<30*60*1000).map(v=>[v.url,v])).values()]};
+      return {ok:true,candidates:await tabMedia(message.tabId)};
     }
-    if (message?.type === 'AKIS_YOUTUBE_FORMATS' && hasFrame) {
-      const url=await validatedYoutubePage(message.url,sender);
+    if (message?.type === 'AKIS_YOUTUBE_FORMATS' && (hasFrame || popup)) {
+      const url = await youtubeSource(message,sender,popup);
       if (!url) return {ok:false,message:'Açık YouTube videosu değişmiş olabilir. Biyom listesini kapatıp yeniden açın.'};
-      return native({action:'inspect-youtube',url});
+      return quality.get((popup ? message.tabId : sender.tab.id)+':youtube',{action:'inspect-youtube',url},true);
     }
-    if (['AKIS_STREAM_FORMATS','AKIS_STREAM_DOWNLOAD','AKIS_YOUTUBE_DOWNLOAD'].includes(message?.type) && hasFrame) {
-      const stream=message.type.startsWith('AKIS_STREAM');
-      const source=stream ? (await stored(sender.tab.id,sender.frameId,sender.documentId)).find(media=>media.stream && media.url===message.url) : null;
-      const url=stream ? source?.url : await validatedYoutubePage(message.url,sender);
-      if (!url) return {ok:false,message:'Kaynak bu video çerçevesinde bulunamadı. Biyom listesini yeniden açın.'};
-      if (message.type==='AKIS_STREAM_FORMATS') return native({action:'inspect-stream',url,mime:source.mime});
+    const stream = message?.type === 'AKIS_STREAM_FORMATS' || message?.type === 'AKIS_STREAM_DOWNLOAD';
+    if ((stream && (hasFrame || popup)) || (message?.type === 'AKIS_YOUTUBE_DOWNLOAD' && (hasFrame || popup))) {
+      let source, page, scope;
+      if (stream) {
+        if (popup) ({source,page,scope} = await popupSource(message,'stream') || {});
+        else {
+          source = (await stored(sender.tab.id,sender.frameId,sender.documentId))
+            .find(media => media.stream && media.url === message.url);
+          page = await streamPage(sender.tab.id,sender.frameId,sender.documentId,sender.url);
+          if (page === null) source = null;
+          scope = keyFor(sender.tab.id,sender.frameId,sender.documentId);
+        }
+      }
+      const url = stream ? source?.url : await youtubeSource(message,sender,popup);
+      if (!url) return {ok:false,message:'Yayın kaynağı artık bu çerçevede bulunamadı. Listeyi yeniden açın.'};
+      const context = stream ? {mime:source.mime,sourcePage:httpFileUrl(page)?.href || ''} : {};
+      if (message.type === 'AKIS_STREAM_FORMATS') {
+        if (source.stream === 'HLS') {
+          await hls.prepare(scope,source,true);
+          const options = hls.info(scope,url)?.options;
+          if (options?.length) return {ok:true,options};
+        }
+        return streamFormats(scope,source,context.sourcePage,true);
+      }
       const height = message.height;
       const audioBitrate = message.audioBitrate ?? 0;
       const valid = message.container === 'mp3'
         ? height === 0 && [320,256].includes(audioBitrate)
-        : audioBitrate === 0 && Number.isInteger(height) && height >= 1 && height <= 8640 && ['mp4','mkv'].includes(message.container);
+        : audioBitrate === 0 && Number.isInteger(height) && height >= (stream ? 0 : 1) && height <= 8640 && ['mp4','mkv'].includes(message.container);
       if (!valid)
         return {ok:false,message:'Kalite seçimi geçersiz.'};
       const videoId=message.videoId??'', audioId=message.audioId??'';
       const track=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+      const streamKey = message.streamKey ?? '';
+      if (typeof streamKey !== 'string' || streamKey && (!stream || !/^[0-9a-f]{64}$/i.test(streamKey) ||
+          videoId || audioId || message.videoPlaylist || message.audioPlaylist))
+        return {ok:false,message:'Yerel yayın seçimi geçersiz.'};
+      let hlsSelection;
+      if (message.videoPlaylist || message.audioPlaylist) {
+        if (source?.stream !== 'HLS' || videoId || audioId || audioBitrate)
+          return {ok:false,message:'HLS yayın seçimi geçersiz.'};
+        await hls.prepare(scope,source,true);
+        const selected = hls.info(scope,url)?.options.find(option =>
+          option.videoPlaylist === message.videoPlaylist && option.audioPlaylist === (message.audioPlaylist ?? '') &&
+          option.height === height && option.container === message.container);
+        if (!selected) return {ok:false,message:'Yayın listesi değişti. Kaliteleri tekrar açın.'};
+        hlsSelection = {hlsVideoPlaylist:selected.videoPlaylist,hlsAudioPlaylist:selected.audioPlaylist};
+      }
       if (typeof videoId!=='string' || typeof audioId!=='string' ||
           (videoId && !track.test(videoId)) || (audioId && (!videoId || audioId===videoId || !track.test(audioId))) ||
-          (audioBitrate && (videoId || stream)) || (stream && !videoId))
+          (audioBitrate && (videoId || stream)) || (stream && !videoId && !hlsSelection && !streamKey))
         return {ok:false,message:'Medya parçası seçimi geçersiz.'};
       return native({action:stream?'download-stream':'download-youtube',url,title:String(message.title||'video').slice(0,512),
         requestId:crypto.randomUUID(),height,container:message.container,audioBitrate,videoId,audioId,
-        ...(stream ? {mime:source.mime,sourcePage:sender.url} : {})});
+        ...context,...hlsSelection,...(streamKey?{streamKey}:{})});
     }
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);
-      return {ok:true,...AkisMedia.resolve(message.url,message.mime,sources)};
+      return {ok:true,...AkisMedia.resolve(message.url,message.mime,
+        grouped(sources,keyFor(sender.tab.id,sender.frameId,sender.documentId)))};
     }
     if (message?.type === 'AKIS_DOWNLOAD') {
       const media = AkisMedia.describe(message.url,message.mime);
       if (!media) return {ok:false,message:'Bu bağlantıda doğrudan video dosyası bulunamadı.'};
-      // A page can suggest a media URL, but never headers, paths or executable arguments.
+      // Only a Referer recorded on the successful browser request can accompany that exact URL.
+      const observed = media.mime !== 'video/mp4' ? null : popup ? (await popupSource(message,'file'))?.source :
+        (await stored(sender.tab.id,sender.frameId,sender.documentId)).find(item => item.url === media.url);
       const key = (sender.tab?.id ?? 'popup') + ':' + media.url;
       if (pending.has(key)) return {ok:false,message:'Bu video zaten aktarılıyor.'};
       pending.add(key);
       try {
-        return await native({action:'download',url:media.url,mime:media.mime,title:String(message.title || media.name).slice(0,512),requestId:crypto.randomUUID()});
+        return await native({action:'download',url:media.url,mime:media.mime,title:String(message.title || media.name).slice(0,512),requestId:crypto.randomUUID(),...(observed?.referer ? {referer:observed.referer} : {})});
       } finally { pending.delete(key); }
     }
     return {ok:false,message:'Bilinmeyen istek.'};
