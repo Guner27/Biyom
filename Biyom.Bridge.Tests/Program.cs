@@ -346,6 +346,20 @@ try
                 "Yetersiz disk alanına rağmen medya çıktısı oluşturuldu.");
         });
     }
+    if (args.Contains("--image-offer"))
+    {
+        await Verify("Uzantısız görsel MIME ile adlandırılır ve Görüntü klasörüne kaydedilir", async () =>
+        {
+            var offer = new BrowserRequest("offer-file", server.Url + "image-no-ext", Mime: "image/*",
+                RequestId: Guid.NewGuid().ToString(), SourcePage: server.Url + "gallery");
+            var reply = await Approve(offer);
+            Check(reply.Ok, reply.Message);
+            string expected = Path.Combine(downloads, "Görüntü", "image-no-ext.png");
+            for (int n = 0; n < 80 && !File.Exists(expected); n++) await Task.Delay(100);
+            Check(File.Exists(expected) && File.ReadAllBytes(expected).AsSpan().SequenceEqual(server.Png),
+                "Görsel özgün baytlarla veya doğru adla kaydedilmedi.");
+        });
+    }
     if (args.Contains("--file-dialog"))
     {
         await Verify("Video dosyası onaydan önce başlamaz, iptal görevi kaydetmez", async () =>
@@ -677,6 +691,7 @@ sealed class MediaServer : IAsyncDisposable
     readonly CancellationTokenSource stop = new();
     readonly Task accept;
     readonly List<Task> pending = [];
+    public byte[] Png { get; } = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lX8AAAAASUVORK5CYII=");
     public byte[] Data { get; } = Enumerable.Range(0, 65536).Select(i => (byte)(i % 251)).ToArray();
     public string Url { get; }
     public MediaServer() { listener.Start(); Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"; accept = Accept(); }
@@ -691,12 +706,17 @@ sealed class MediaServer : IAsyncDisposable
         try
         {
             using var stream = client.GetStream(); using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
-            var first = await reader.ReadLineAsync() ?? ""; while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+            var first = await reader.ReadLineAsync() ?? "";
+            bool imageReferer = false;
+            while (await reader.ReadLineAsync() is { Length: > 0 } line)
+                imageReferer |= line.Equals("Referer: " + Url + "gallery", StringComparison.OrdinalIgnoreCase);
+            bool image = first.Contains("/image-no-ext ");
             bool html = first.Contains("login.webm");
             bool slow = first.Contains("slow-live.webm");
-            byte[] data = html ? Encoding.UTF8.GetBytes("<html>login required</html>") : slow ? new byte[4 * 1024 * 1024] : Data;
-            string type = html ? "text/html" : "video/webm";
+            byte[] data = image && imageReferer ? Png : html ? Encoding.UTF8.GetBytes("<html>login required</html>") : slow ? new byte[4 * 1024 * 1024] : Data;
+            string type = image && imageReferer ? "image/png" : html ? "text/html" : "video/webm";
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {data.Length}\r\nETag: \"test1\"\r\nConnection: close\r\n\r\n"), stop.Token);
+            if (first.StartsWith("HEAD ", StringComparison.Ordinal)) return;
             if (!slow) await stream.WriteAsync(data, stop.Token);
             else for (int offset = 0; offset < data.Length; offset += 32768)
             {

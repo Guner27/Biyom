@@ -21,13 +21,23 @@ internal sealed class DownloadPreferences
     public ThemePreference Theme { get; set; } = ThemePreference.System;
     public string? Language { get; set; }
 
-    public static string Category(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".pjpeg", ".pjp", ".gif", ".webp", ".avif", ".svg", ".svgz",
+        ".bmp", ".dib", ".tif", ".tiff", ".ico", ".cur", ".icns", ".jxl", ".jp2", ".j2k", ".jpf", ".jpm", ".jpx", ".j2c",
+        ".heic", ".heics", ".heif", ".heifs", ".hif", ".xbm", ".xpm", ".pbm", ".pgm", ".ppm", ".pnm", ".pam",
+        ".tga", ".psd", ".psb", ".xcf", ".eps", ".wmf", ".emf", ".exr", ".hdr", ".dds", ".ktx", ".ktx2", ".qoi",
+        ".dng", ".raw", ".arw", ".sr2", ".cr2", ".cr3", ".nef", ".nrw", ".orf", ".raf", ".rw2", ".pef", ".x3f", ".dcm"
+    };
+
+    internal static bool IsImageName(string fileName) => ImageExtensions.Contains(Path.GetExtension(fileName));
+
+    public static string Category(string fileName) => IsImageName(fileName) ? "Görüntü" : Path.GetExtension(fileName).ToLowerInvariant() switch
     {
         ".mp4" or ".mkv" or ".webm" or ".mov" or ".avi" or ".m4v" or ".ogv" or ".wmv" => "Video",
         ".mp3" or ".wav" or ".m4a" or ".flac" or ".aac" or ".ogg" or ".opus" or ".wma" => "Müzik",
         ".zip" or ".rar" or ".7z" or ".tar" or ".gz" or ".bz2" or ".xz" => "Arşiv",
         ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".txt" or ".csv" or ".odt" or ".epub" or ".rtf" => "Belge",
-        ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".bmp" or ".tif" or ".tiff" or ".svg" or ".avif" => "Görüntü",
         ".apk" => "APK",
         ".iso" or ".img" or ".dmg" => "Disk Kalıbı",
         ".exe" or ".msi" or ".msix" or ".appx" or ".msixbundle" => "Program",

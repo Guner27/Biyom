@@ -17,6 +17,8 @@ public partial class AddWindow : Window
     private readonly bool replacement;
     private readonly string requiredExtension;
     private readonly string formatDescription;
+    private readonly bool image;
+    private readonly string sourcePage;
     private CancellationTokenSource? lookup;
     private bool ready, settingFields, nameEdited, categoryEdited, folderEdited, confirmed;
 
@@ -31,7 +33,7 @@ public partial class AddWindow : Window
                 ? safe : DownloadEngine.SafeName(Path.GetFileNameWithoutExtension(safe) + requiredExtension);
         }
     }
-    public string? SelectedCategory => categoryEdited ? CategoryBox.SelectedItem as string : null;
+    public string? SelectedCategory => categoryEdited ? CategoryBox.SelectedItem as string : image ? "Görüntü" : null;
     public bool RememberCategoryFolder => RememberFolderBox.IsChecked == true;
     public string QueueName { get; }
     public bool StartNow { get; private set; }
@@ -39,7 +41,7 @@ public partial class AddWindow : Window
 
     internal AddWindow(DownloadEngine engine, DownloadPreferences preferences, string defaultFolder, string queue,
         string address = "", string name = "", string cookie = "", bool replacement = false, string requiredExtension = "",
-        string formatDescription = "")
+        string formatDescription = "", bool image = false, string sourcePage = "")
     {
         this.engine = engine;
         this.preferences = preferences;
@@ -48,6 +50,8 @@ public partial class AddWindow : Window
         this.replacement = replacement;
         this.requiredExtension = requiredExtension;
         this.formatDescription = formatDescription;
+        this.image = image;
+        this.sourcePage = sourcePage;
         QueueName = preferences.Queues.Any(item => item.Name == queue) ? queue : DownloadPreferences.DefaultQueue;
         InitializeComponent();
 
@@ -146,7 +150,7 @@ public partial class AddWindow : Window
         try
         {
             await Task.Delay(300, current.Token);
-            var name = await engine.GetSuggestedNameAsync(address, cookie, current.Token);
+            var name = await engine.GetSuggestedNameAsync(address, cookie, current.Token, image, sourcePage);
             if (!current.IsCancellationRequested && Address == address && name is not null)
             {
                 if (!nameEdited) SetName(name);

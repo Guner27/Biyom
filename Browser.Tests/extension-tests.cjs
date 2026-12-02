@@ -78,7 +78,7 @@ test('Manifest V3 ve gerekli en az izinler',()=> {
  assert.ok(manifest.content_scripts[0].js.includes('media-cards.js'));
  assert.equal(manifest.permissions.includes('cookies'),false); assert.equal(manifest.permissions.includes('webRequestBlocking'),false);
 });
-const handlers={}, memory={}, calls=[], downloads=new Map(), operations=[];
+const handlers={}, memory={}, calls=[], downloads=new Map(), operations=[], menus=new Map();
 let takeover=false, allowCookies=false, navigation=null, frames=[], pageFiles=null, tabUrl='https://site.test/page';
 const hlsBodies=new Map(), hlsReads=[], playerSources=new Map();
 const chrome={
@@ -86,7 +86,7 @@ const chrome={
  runtime:{id:'test-id',getURL:p=>'chrome-extension://test-id/'+p,
  onMessage:{addListener:fn=>handlers.message=fn},sendNativeMessage:async(host,request)=>{calls.push({host,request});return {ok:true,message:'eklendi'};}},
   tabs:{onRemoved:{addListener:fn=>handlers.removed=fn},sendMessage:async(tabId,message,options)=> message?.type==='AKIS_SCAN_PAGE_FILES' ? pageFiles : playerSources.get(options?.frameId),get:async()=>({url:tabUrl})},
- contextMenus:{onClicked:{addListener:fn=>handlers.context=fn}},
+ contextMenus:{onClicked:{addListener:fn=>handlers.context=fn},removeAll:callback=>{menus.clear();callback();},create:item=>menus.set(item.id,item)},
  permissions:{request:async()=>{operations.push('permission');return allowCookies;}},
  cookies:{getAllCookieStores:async()=>[{id:'normal',tabIds:[7]}],
   getAll:async query=>{operations.push(query);return [{name:'session',value:'fixture'},{name:'partitioned',value:'skip',partitionKey:{}}];}},
@@ -142,6 +142,29 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
  const example=()=>({id:15, url:target, filename:'C:\\Downloads\\archive.zip',state:'in_progress',danger:'safe'});
  const allowFile=()=>{ memory['akis-attachment:'+target]={page:'https://site.test/page',time:Date.now()}; };
  const wait=()=>new Promise(resolve=>setImmediate(resolve));
+ await check('Görsel menüsü gerçek kaynak URL’sini ve yalnızca görsel bağlamını kullanır',async()=>{
+  vm.runInContext('installFileMenus()',worker);
+  assert.deepEqual(Array.from(menus.get('akis-image').contexts),['image']);
+  assert.deepEqual(Array.from(menus.get('akis-file').contexts),['link']);
+  assert.equal(menus.get('akis-image').title,'Görseli Biyom ile indir…');
+  const handed=[];
+  chrome.runtime.sendNativeMessage=async(_host,request)=>{handed.push(request);return {ok:true,message:'eklendi'};};
+  const click={menuItemId:'akis-image',mediaType:'image',pageUrl:'https://page.test/gallery',
+    frameUrl:'https://frame.test/album',srcUrl:'https://cdn.test/no-extension?id=12',linkUrl:'https://page.test/article'};
+  handlers.context(click,{id:7});
+  handlers.context({...click,srcUrl:'blob:https://frame.test/rejected'},{id:7});
+  handlers.context({...click,mediaType:'video'},{id:7});
+  handlers.context({...click,srcUrl:'https://cdn.test/icon.svg#preview'},{id:8,incognito:true});
+  await wait();
+  assert.equal(handed.length,2);
+  assert.equal(handed[0].action,'offer-file');
+  assert.equal(handed[0].mime,'image/*');
+  assert.equal(handed[0].url,'https://cdn.test/no-extension?id=12');
+  assert.equal(handed[0].sourcePage,'https://frame.test/album');
+  assert.equal(handed[0].cookie,'');
+  assert.equal(handed[1].url,'https://cdn.test/icon.svg');
+  assert.equal(handed[1].sourcePage,'');
+ });
  await check('Arşiv aktarımı ve tarayıcı indirmesini ancak uygulama kabul edince kapatma',async()=>{
   downloads.set(15,example());allowFile();operations.length=0;
   chrome.runtime.sendNativeMessage=async(host,request)=>{

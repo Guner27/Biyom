@@ -44,6 +44,7 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] internal TransferPartLane[] MediaPartLanes { get; set; } = [];
     public string Container { get; set; } = "mkv";
     public bool MediaOnly { get; set; }
+    public bool ImageOnly { get; set; }
     public bool GeneralFile { get; set; }
     public bool UseServerName { get; set; }
     public string SourcePage { get; set; } = "";
@@ -429,6 +430,7 @@ public sealed partial class DownloadEngine : IDisposable
                     (uri.Scheme == "https" || referer.Scheme == "http"))
                     request.Headers.Referrer = referer;
                 if (streamReferer is not null) request.Headers.Referrer = streamReferer(uri);
+                else if (job is { ImageOnly: true }) request.Headers.Referrer = ImageReferer(job.SourcePage, uri);
                 var sender = client;
                 if (hop == 0 && cookie.Length > 0)
                 {
@@ -515,6 +517,8 @@ public sealed partial class DownloadEngine : IDisposable
         if (response.Content.Headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Sunucu beklenmeyen bir içerik kodlaması döndürdü.");
         string? type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        if (job.ImageOnly && !IsImageResponse(response))
+            throw new IOException("Sunucu beklenen görsel dosyasını döndürmedi.");
         if (job.GeneralFile && (type is "text/html" or "application/xhtml+xml") &&
             !new[] { ".html", ".htm", ".xhtml" }.Contains(Path.GetExtension(job.FileName).ToLowerInvariant()) &&
             !string.Equals(response.Content.Headers.ContentDisposition?.DispositionType, "attachment", StringComparison.OrdinalIgnoreCase))

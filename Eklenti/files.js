@@ -1,5 +1,6 @@
 ﻿/* Automatic handoff requires a safe browser download and an observed HTTP GET response. */
 const fileMenu = Object.freeze({
+  'akis-image': {title:'Görseli Biyom ile indir…', image:true, action:'offer-file'},
   'akis-file': {title:'Biyom ile indir…', signedIn:false, action:'offer-file'},
   'akis-file-session': {title:'Tarayıcı oturumuyla Biyom’a gönder…', signedIn:true, action:'offer-file'},
   'akis-refresh': {title:'Biyom’a yenileme bağlantısı gönder', signedIn:false, action:'refresh-file'},
@@ -38,7 +39,7 @@ function badge(message, tab) {
 function installFileMenus() {
   chrome.contextMenus?.removeAll(() => {
     for (const [id, item] of Object.entries(fileMenu))
-      chrome.contextMenus.create({id, title:item.title, contexts:['link'],
+      chrome.contextMenus.create({id, title:item.title, contexts:[item.image ? 'image' : 'link'],
         targetUrlPatterns:['http://*/*','https://*/*'], documentUrlPatterns:['http://*/*','https://*/*']});
   });
 }
@@ -46,9 +47,10 @@ chrome.runtime.onInstalled?.addListener(installFileMenus);
 chrome.runtime.onStartup?.addListener(installFileMenus);
 
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
-  if (!Object.hasOwn(fileMenu, info.menuItemId) || tab?.incognito) return;
+  if (!Object.hasOwn(fileMenu, info.menuItemId)) return;
   const command = fileMenu[info.menuItemId];
-  const target = httpFileUrl(info.linkUrl);
+  if (command.image ? info.mediaType !== 'image' : tab?.incognito) return;
+  const target = httpFileUrl(command.image ? info.srcUrl : info.linkUrl);
   const page = httpFileUrl(info.frameUrl || info.pageUrl);
   if (!target || !page) return;
   if (command.signedIn && (target.protocol !== 'https:' || target.origin !== page.origin)) {
@@ -74,7 +76,9 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
         return;
       }
     }
-    const response = await native(fileRequest(command.action, target, page, '', cookie));
+    const request = fileRequest(command.action, target, tab?.incognito ? null : page, '', cookie);
+    if (command.image) request.mime = 'image/*';
+    const response = await native(request);
     badge(response.message, tab);
   })().catch(() => badge('Biyom aktarımı başlatılamadı.', tab));
 });

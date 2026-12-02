@@ -158,6 +158,7 @@
   "Belge": "Document",
   "Arşiv": "Archive",
   "Görüntü": "Image",
+  "Sunucu beklenen görsel dosyasını döndürmedi.": "The server did not return the expected image.",
   "Program": "Application",
   "Disk Kalıbı": "Disk image",
   "Diğer": "Other",

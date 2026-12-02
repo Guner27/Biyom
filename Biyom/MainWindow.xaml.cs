@@ -154,12 +154,14 @@ public partial class MainWindow : Window
             bool youtube = request?.Action == "download-youtube";
             bool stream = request?.Action == "download-stream";
             bool media = youtube || stream || request?.Action == "download";
+            bool image = request is { Action: "offer-file", Mime: "image/*" };
             string name = media ? MediaName(request!, youtube || stream) : request?.FileName ?? "";
             string format = request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
                 youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {(request.Height > 0 ? $"{request.Height}p" : "Kaynak kalitesi")}" : "";
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
-                requiredExtension: youtube || stream ? "." + request!.Container : "", formatDescription: format);
+                requiredExtension: youtube || stream ? "." + request!.Container : "", formatDescription: format,
+                image: image, sourcePage: request?.SourcePage ?? "");
             downloadDialog = dialog;
             GuardSettingsInput(dialog);
             using var registration = token.Register(() => Dispatcher.BeginInvoke(() =>
@@ -172,7 +174,7 @@ public partial class MainWindow : Window
             {
                 DateAdded = DateTimeOffset.UtcNow,
                 Url = dialog.Address, Folder = dialog.Destination, FileName = dialog.DownloadName,
-                MediaOnly = media, GeneralFile = !media, QueueName = dialog.QueueName, CategoryOverride = dialog.SelectedCategory,
+                MediaOnly = media, ImageOnly = image, GeneralFile = !media, QueueName = dialog.QueueName, CategoryOverride = dialog.SelectedCategory,
                 Status = dialog.StartNow ? "Kuyrukta" : "Bekletiliyor",
                 UseServerName = !media && dialog.UseServerName, BrowserRequestId = request?.RequestId ?? "",
                 SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? dialog.Address : "",

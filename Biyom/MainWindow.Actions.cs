@@ -171,7 +171,7 @@ public partial class MainWindow
         {
             DateAdded = DateTimeOffset.UtcNow,
             Url = original.Url, SourcePage = original.SourcePage, Folder = original.Folder, FileName = original.FileName,
-            QueueName = original.QueueName, CategoryOverride = original.CategoryOverride, MediaOnly = original.MediaOnly,
+            QueueName = original.QueueName, CategoryOverride = original.CategoryOverride, MediaOnly = original.MediaOnly, ImageOnly = original.ImageOnly,
             GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession,
             Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,

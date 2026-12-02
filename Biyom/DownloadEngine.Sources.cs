@@ -13,16 +13,63 @@ public sealed partial class DownloadEngine
         return string.IsNullOrWhiteSpace(name) ? null : SafeName(name.Trim('"'));
     }
 
+    private static readonly Dictionary<string, string> ImageMimeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["image/png"] = ".png", ["image/apng"] = ".apng", ["image/jpeg"] = ".jpg", ["image/gif"] = ".gif",
+        ["image/webp"] = ".webp", ["image/avif"] = ".avif", ["image/svg+xml"] = ".svg", ["image/bmp"] = ".bmp",
+        ["image/x-ms-bmp"] = ".bmp", ["image/tiff"] = ".tiff", ["image/x-icon"] = ".ico", ["image/vnd.microsoft.icon"] = ".ico",
+        ["image/heif"] = ".heif", ["image/heic"] = ".heic", ["image/heif-sequence"] = ".heifs", ["image/heic-sequence"] = ".heics",
+        ["image/jxl"] = ".jxl", ["image/jp2"] = ".jp2", ["image/jpx"] = ".jpx", ["image/jpm"] = ".jpm",
+        ["image/x-xbitmap"] = ".xbm", ["image/x-xpixmap"] = ".xpm", ["image/x-portable-anymap"] = ".pnm",
+        ["image/x-portable-bitmap"] = ".pbm", ["image/x-portable-graymap"] = ".pgm", ["image/x-portable-pixmap"] = ".ppm",
+        ["image/vnd.adobe.photoshop"] = ".psd", ["image/x-canon-cr2"] = ".cr2", ["image/x-adobe-dng"] = ".dng",
+        ["image/x-tga"] = ".tga", ["image/x-exr"] = ".exr", ["image/x-icns"] = ".icns", ["image/ktx"] = ".ktx",
+        ["image/ktx2"] = ".ktx2", ["application/dicom"] = ".dcm", ["application/postscript"] = ".eps"
+    };
+
+    private static Uri? ImageReferer(string pageUrl, Uri target)
+    {
+        if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) || page.Scheme is not ("http" or "https") ||
+            page.UserInfo.Length != 0 || page.Scheme == "https" && target.Scheme == "http") return null;
+        var origin = page.GetLeftPart(UriPartial.Authority);
+        return new Uri(origin == target.GetLeftPart(UriPartial.Authority) ? page.GetLeftPart(UriPartial.Query) : origin + "/");
+    }
+
+    private static string ImageUrlName(HttpResponseMessage response) =>
+        SafeName(Uri.UnescapeDataString(response.RequestMessage?.RequestUri?.Segments.LastOrDefault() ?? "gorsel"));
+
+    private static bool IsImageResponse(HttpResponseMessage response)
+    {
+        string type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
+        if (type.StartsWith("image/", StringComparison.Ordinal) || ImageMimeExtensions.ContainsKey(type)) return true;
+        return type is "" or "application/octet-stream" or "binary/octet-stream" &&
+            (DownloadPreferences.IsImageName(SuggestedName(response) ?? "") || DownloadPreferences.IsImageName(ImageUrlName(response)));
+    }
+
+    private static string SuggestedImageName(HttpResponseMessage response)
+    {
+        string name = SuggestedName(response) ?? ImageUrlName(response);
+        if (DownloadPreferences.IsImageName(name)) return name;
+        var type = response.Content.Headers.ContentType?.MediaType;
+        return type is not null && ImageMimeExtensions.TryGetValue(type, out var extension) ?
+            SafeName(Path.ChangeExtension(name, extension)) : name;
+    }
+
     private static void ApplySuggestedName(DownloadJob job, HttpResponseMessage response)
     {
-        if (job.UseServerName && SuggestedName(response) is { } name)
+        if (job.UseServerName && (job.ImageOnly ? SuggestedImageName(response) : SuggestedName(response)) is { } name)
             job.FileName = name;
     }
 
-    internal async Task<string?> GetSuggestedNameAsync(string url, string cookie, CancellationToken token)
+    internal async Task<string?> GetSuggestedNameAsync(string url, string cookie, CancellationToken token, bool image = false, string sourcePage = "")
     {
-        using var response = await RequestAsync(url, null, null, null, token, cookie, HttpMethod.Head);
-        return response.IsSuccessStatusCode ? SuggestedName(response) : null;
+        Func<Uri, Uri?>? referer = image ? target => ImageReferer(sourcePage, target) : null;
+        using var response = await RequestAsync(url, null, null, null, token, cookie, HttpMethod.Head, streamReferer: referer);
+        if (!image) return response.IsSuccessStatusCode ? SuggestedName(response) : null;
+        if (response.IsSuccessStatusCode && IsImageResponse(response)) return SuggestedImageName(response);
+        response.Dispose();
+        using var sample = await RequestAsync(url, 0, 0, null, token, cookie, streamReferer: referer);
+        return sample.IsSuccessStatusCode && IsImageResponse(sample) ? SuggestedImageName(sample) : null;
     }
 
     internal sealed record Replacement(bool PreservesProgress, string Url, string Cookie,

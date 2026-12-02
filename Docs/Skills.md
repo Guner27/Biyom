@@ -29,6 +29,7 @@ Bu dosya, bir arayüz değişikliğinden sonra da kullanıcıların erişebilmes
 
 | Yetenek | Mevcut davranış ve erişim |
 | --- | --- |
+| Sağ tıkla görsel indirme | Tarayıcıda HTTP/HTTPS görselinin **Görseli Biyom ile indir…** menüsü, varsa saran bağlantı yerine görselin kendi adresini gönderir. Onay penceresi Görüntü kategorisiyle açılır. Sunucu türü okunabiliyorsa uzantısız adres için uygun dosya uzantısı önerilir. Görsel baytları değiştirilmeden kaydedilir. |
 | Otomatik dosya aktarımı | Windows köprüsü kayıtlıyken Opera ve Edge’de uygun tarayıcı indirmeleri Biyom’un kayıt penceresini açar. **Tarayıcıdaki dosya indirmelerini Biyom’a öner** tercihi uzantı menüsünde ve seçeneklerinde bulunur. Varsayılan açıktır ve tarayıcı profilinde saklanır. Opera’nın uzantı kartında gizli mod izni verilince bu aktarım gizli pencerelerde de çalışır. Biyom kabul edince tarayıcıdaki indirme iptal edilir. Biyom onayı kapatılırsa tarayıcı indirmesi sürdürülür. |
 | Elle dosya aktarımı ve son indirmeler | Bağlantıya sağ tıklayınca **Biyom ile indir…** seçilebilir. Uzantı menüsündeki son tarayıcı indirmeleri de elle aktarılabilir. **Uygulama bağlantısını denetle** köprünün durumunu gösterir. |
 | Doğrudan MP4 isteği | Oynatıcıda gözlenen başarılı MP4 isteğine ait `Referer` yalnızca aynı medya adresi için masaüstü görevine taşınır. Bu bilgi görev sırasında bellekte tutulur. |
