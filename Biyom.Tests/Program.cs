@@ -99,6 +99,54 @@ await Verify("Kalan süre dosya ilerlemesinin her bildirimiyle değişmez", () =
     Check(job.SampleSpeed() && job.RemainingText == "00:00:05", "Sonraki kalan süre ölçümü yanlış.");
     return Task.CompletedTask;
 });
+await Verify("Parçalı akış süreden ve güvenilir örneklerden toplam boyutu tahmin eder", () =>
+{
+    Check(MediaTrackProgress.EstimateFromFragments(300, 20, 3, 12, 16, 100) is null,
+        "Yetersiz örnekten tahmin üretildi.");
+    Check(MediaTrackProgress.EstimateFromFragments(300, 20, 4, 12, 30, 100) == 1020,
+        "HLS süresi ve başlangıç verisi yanlış hesaba katıldı.");
+    Check(MediaTrackProgress.EstimateFromFragments(320, 20, 4, 12, 0, 0) == 980,
+        "Süresi bilinmeyen parçaların oranı yanlış hesaplandı.");
+    return Task.CompletedTask;
+});
+await Verify("Görüntü ve ses ayrı tahmin edilir, kesin boyut gelince tahmin etiketi kalkar", () =>
+{
+    var job = new DownloadJob { StreamKey = "fixture", Status = "İndiriliyor", Speed = 50 };
+    var video = new MediaTrackProgress("Görüntü", 200, null, false, 4, 20, 1000);
+    var unknownAudio = new MediaTrackProgress("Ses", 10, null, false, 1, 10);
+    job.UpdateMediaProgress([video, unknownAudio], allTracksPresent: true);
+    Check(!job.SizeIsEstimated && job.RemainingText == "—" && job.ProgressText != "—",
+        "Ses verisi yetersizken birleşik boyut tahmin edildi.");
+    var audio = unknownAudio with { Received = 40, FragmentIndex = 4, EstimatedTotal = 100 };
+    job.UpdateMediaProgress([video, audio], allTracksPresent: true);
+    Check(job.Total is null && job.EstimatedTotal == 1100 && job.SizeIsEstimated && job.TransferSizeText == DownloadJob.Format(1100),
+        "Akışların boyutları ayrı tahmin edilmedi.");
+    Check(job.RemainingText == "≈ 00:00:18", "Tahmini kalan süre gösterilmedi.");
+    job.IsProcessing = true;
+    Check(job.RemainingText == "—" && job.SizeIsEstimated, "Birleştirme süresine transfer hızı uygulandı.");
+    job.IsProcessing = false;
+    job.Total = 1200;
+    Check(!job.SizeIsEstimated && job.TransferSizeText == DownloadJob.Format(1200) && job.RemainingText == "00:00:20",
+        "Kesin toplam tahmini boyutun yerine geçmedi.");
+    return Task.CompletedTask;
+});
+await Verify("Tahmini kalan süre örnekleme hızına uyar ve tahmin kayıt dosyasına yazılmaz", () =>
+{
+    var clock = new TransferTestClock();
+    var job = new DownloadJob { Status = "İndiriliyor", Received = 200, EstimatedTotal = 1000, TransferEngine = "Biyom" };
+    job.BeginSpeedMeasurement(clock);
+    clock.Advance(1);
+    job.Received = 300;
+    Check(job.SampleSpeed() && job.RemainingText == "≈ 00:00:07", "İlk tahmini süre yanlış.");
+    job.EstimatedTotal = 1300;
+    clock.Advance(0.25);
+    Check(!job.SampleSpeed() && job.RemainingText == "≈ 00:00:07", "Tahmini süre anlık değişti.");
+    job.Status = "Duraklatıldı";
+    Check(job.RemainingText == "—", "Duraklatılmış işe kalan süre gösterildi.");
+    string persisted = JsonSerializer.Serialize(job);
+    Check(!persisted.Contains("EstimatedTotal") && !persisted.Contains("TransferEngine"), "Geçici tahmin veya motor diske yazıldı.");
+    return Task.CompletedTask;
+});
 await Verify("İndirme tarihi kaydedilir ve eski tarihsiz kayıtlar açılır", () =>
 {
     var added = new DateTimeOffset(2026, 11, 30, 10, 15, 0, TimeSpan.Zero);

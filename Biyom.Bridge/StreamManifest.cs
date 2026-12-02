@@ -10,7 +10,7 @@ namespace Biyom.Bridge;
 public sealed record StreamPiece(Uri Address, long? Offset = null, long? Length = null, double Seconds = 0,
     bool Initialization = false, bool Discontinuity = false);
 public sealed record StreamTrack(string Label, StreamPiece[] Pieces, bool Hls);
-public sealed record StreamPlan(StreamTrack[] Tracks, bool RequiresAudio);
+public sealed record StreamPlan(StreamTrack[] Tracks, bool RequiresAudio, double DurationSeconds = 0);
 
 public static partial class StreamManifest
 {
@@ -36,13 +36,15 @@ public static partial class StreamManifest
         return new Uri(origin == target.GetLeftPart(UriPartial.Authority) ? page.GetLeftPart(UriPartial.Query) : origin + "/");
     }
 
-    public static async Task<VideoOption[]> InspectAsync(string url, string mime, string sourcePage, CancellationToken token)
+    public static async Task<VideoOption[]> InspectAsync(string url, string mime, string sourcePage, CancellationToken token,
+        string? toolsRoot = null)
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = true });
         var (choices, document) = await ReadAsync(url, mime, FetchAsync, token);
         var ordered = choices.OrderByDescending(choice => choice.Height).Take(20);
         if (document is DashDocument dash) ordered = ordered.Where(dash.CanPlan);
-        return ordered.SelectMany(choice =>
+        var options = await FillMissingHeightsAsync(ordered.ToArray(), document, new Uri(url), sourcePage, toolsRoot, token);
+        return options.OrderByDescending(choice => choice.Height).SelectMany(choice =>
             (choice.Mp4 ? new[] { "mp4", "mkv" } : ["mkv"]).Select(container =>
             {
                 var label = new List<string> { choice.Height > 0 ? $"{choice.Height}p" : "Kaynak kalitesi" };
@@ -67,16 +69,18 @@ public static partial class StreamManifest
         string hlsVideo, string hlsAudio, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, CancellationToken token)
     {
         var (choices, document) = await ReadAsync(url, mime, fetch, token);
-        var choice = choices.FirstOrDefault(choice => choice.Height == height && (container != "mp4" || choice.Mp4) &&
+        var choice = choices.FirstOrDefault(choice =>
+            (choice.Height == height || choice.Height == 0 && key.Length > 0) && (container != "mp4" || choice.Mp4) &&
             (key.Length > 0 ? string.Equals(choice.Key, key, StringComparison.OrdinalIgnoreCase) :
                 choice.Video?.AbsoluteUri == hlsVideo && (choice.Audio?.AbsoluteUri ?? "") == hlsAudio));
         if (choice is null) throw new InvalidDataException("Seçilen yayın kalitesi değişti. Tarayıcıdan yeniden seçin.");
         if (document is DashDocument dash) return dash.Plan(choice);
         var (uri, lines) = ((Uri, string[]))document;
         var video = choice.Video == uri ? ParseHlsTrack(uri, lines) : await ReadHlsTrackAsync(choice.Video!, fetch, token);
-        if (choice.Audio is null) return new([new("Ses ve görüntü", video, true)], false);
+        double videoSeconds = video.Sum(piece => piece.Seconds);
+        if (choice.Audio is null) return new([new("Ses ve görüntü", video, true)], false, videoSeconds);
         var audio = await ReadHlsTrackAsync(choice.Audio, fetch, token);
-        return new([new("Görüntü", video, true), new("Ses", audio, true)], true);
+        return new([new("Görüntü", video, true), new("Ses", audio, true)], true, Math.Max(videoSeconds, audio.Sum(piece => piece.Seconds)));
     }
 
     private static async Task<(Choice[], object)> ReadAsync(string url, string mime,

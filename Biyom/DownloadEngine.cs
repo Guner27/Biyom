@@ -35,6 +35,7 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public bool UsesMediaTool => Youtube || StreamMime.Length > 0;
     [JsonIgnore] internal string TransferStage { get; set; } = "";
     [JsonIgnore] internal bool IsProcessing { get; set; }
+    [JsonIgnore] internal double? ProcessingPercent { get; set; }
     [JsonIgnore] public string DisplayStatus => TransferStage.Length == 0 ? Status : TransferStage;
     [JsonIgnore] public DownloadPart[] Parts { get; internal set; } = [];
     [JsonIgnore] internal MediaTrackProgress[] MediaTracks { get; set; } = [];
@@ -66,39 +67,76 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public string DateAddedText => DateAdded?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "—";
     [JsonIgnore] public double Speed { get; set; }
     private TransferRate? transferRate;
+    private long? sampledEstimate;
+    [JsonIgnore] internal long? EstimatedTotal { get; set; }
+    [JsonIgnore] public string TransferEngine { get; internal set; } = "";
     private bool IsTransferring => Status == "İndiriliyor" && !IsProcessing;
     [JsonIgnore] internal string ArtifactBrand { get; set; } = "biyom";
     [JsonIgnore] public string PartPath => Path.Combine(Folder, $".{Id:N}.{ArtifactBrand}-part");
     [JsonIgnore] public string SizeText => Total is > 0 ? Format(Total.Value) : "Bilinmiyor";
+    [JsonIgnore] public bool SizeIsEstimated => Total is not > 0 && ReliableEstimate is not null;
+    [JsonIgnore] public string TransferSizeText => SizeIsEstimated ? Format(ReliableEstimate!.Value) : SizeText;
+    [JsonIgnore] private long? ReliableEstimate => EstimatedTotal is > 0 && EstimatedTotal >= Received ? EstimatedTotal : null;
     [JsonIgnore] public string ReceivedText => Format(Received);
     [JsonIgnore] public string SpeedText => IsTransferring && Speed > 0 ? Format((long)Speed) + "/sn" : "—";
     [JsonIgnore] internal bool UsesNativeStream => StreamKey.Length > 0 || HlsVideoPlaylist.Length > 0;
     [JsonIgnore] private bool HasStreamProgress => UsesNativeStream && MediaTracks.Any(track => track.FragmentCount > 0);
-    [JsonIgnore] public double Percent => Status == "Tamamlandı" ? 100 : Total is > 0 ? Math.Min(99.9, Received * 100d / Total.Value) :
-        HasStreamProgress ? Math.Min(99.9, MediaTracks.Sum(track => track.FragmentIndex) * 100d / MediaTracks.Sum(track => track.FragmentCount)) : 0;
-    [JsonIgnore] public bool IsProgressIndeterminate => Status == "Bağlanıyor" || Status == "İndiriliyor" && (IsProcessing || Total is not > 0 && !HasStreamProgress);
-    [JsonIgnore] public string ProgressText => Status == "Tamamlandı" || (Total is > 0 || HasStreamProgress) && !IsProgressIndeterminate ? $"{Percent:0.0}%" : "—";
+    [JsonIgnore] private bool HasProgress => Total is > 0 || HasStreamProgress || ReliableEstimate is not null;
+    [JsonIgnore] public double Percent => Status == "Tamamlandı" ? 100 : IsProcessing ? ProcessingPercent ?? 0 :
+        Total is > 0 ? Math.Min(99.9, Received * 100d / Total.Value) :
+        HasStreamProgress ? Math.Min(99.9, MediaTracks.Sum(track => track.FragmentIndex) * 100d / MediaTracks.Sum(track => track.FragmentCount)) :
+        ReliableEstimate is long estimate ? Math.Min(99.9, Received * 100d / estimate) : 0;
+    [JsonIgnore] public bool IsProgressIndeterminate => Status == "Bağlanıyor" || Status == "İndiriliyor" &&
+        (IsProcessing ? ProcessingPercent is null : !HasProgress);
+    [JsonIgnore] public string ProgressText => Status == "Tamamlandı" ||
+        (IsProcessing ? ProcessingPercent.HasValue : HasProgress && !IsProgressIndeterminate) ? $"{Percent:0.0}%" : "—";
     [JsonIgnore] public string RemainingText
     {
         get
         {
             long sampledBytes = transferRate?.SampledBytes ?? Received;
+            bool exact = Total is > 0;
+            var size = exact ? Total : transferRate is null ? ReliableEstimate : sampledEstimate;
             if (!IsTransferring || !double.IsFinite(Speed) || Speed <= 0 || sampledBytes < 0 ||
-                Total is not long total || total <= Math.Max(Received, sampledBytes)) return "—";
+                size is not long total || total <= Math.Max(Received, sampledBytes)) return "—";
             var time = TimeSpan.FromSeconds(Math.Min(Math.Ceiling((total - sampledBytes) / Speed), int.MaxValue));
-            return $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
+            return $"{(exact ? "" : "≈ ")}{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
         }
+    }
+
+    internal void UpdateMediaProgress(MediaTrackProgress[] tracks, bool allTracksPresent, long? fallbackEstimate = null,
+        bool reportExactTotal = true)
+    {
+        MediaTracks = tracks;
+        Received = tracks.Sum(track => track.Received);
+        Total = reportExactTotal && allTracksPresent && tracks.Length > 0 && tracks.All(track => track.Total is > 0)
+            ? SumSizes(tracks.Select(track => track.Total)) : null;
+        EstimatedTotal = allTracksPresent && tracks.Length > 0
+            ? SumSizes(tracks.Select(track => track.ProjectedTotal)) ?? fallbackEstimate : fallbackEstimate;
+    }
+
+    private static long? SumSizes(IEnumerable<long?> sizes)
+    {
+        long sum = 0;
+        foreach (long? size in sizes)
+        {
+            if (size is not > 0 || size > long.MaxValue - sum) return null;
+            sum += size.Value;
+        }
+        return sum;
     }
 
     internal void BeginSpeedMeasurement(TimeProvider? clock = null)
     {
         Speed = 0;
         transferRate = new TransferRate(Received, clock);
+        sampledEstimate = ReliableEstimate;
     }
 
     internal void StopSpeedMeasurement()
     {
         transferRate = null;
+        sampledEstimate = null;
         Speed = 0;
     }
 
@@ -107,7 +145,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
         if (!IsTransferring || transferRate is not { } rate) return false;
         long previousBytes = rate.SampledBytes;
         if (rate.Observe(Received) is not double measured) return false;
-        bool changed = measured != Speed || rate.SampledBytes != previousBytes;
+        bool changed = measured != Speed || rate.SampledBytes != previousBytes || sampledEstimate != ReliableEstimate;
+        sampledEstimate = ReliableEstimate;
         Speed = measured;
         return changed;
     }
@@ -173,6 +212,8 @@ public sealed partial class DownloadEngine : IDisposable
 
     public async Task RunAsync(DownloadJob job, CancellationToken token, Action? checkpoint = null)
     {
+        job.TransferEngine = "Biyom";
+        job.EstimatedTotal = null;
         Directory.CreateDirectory(job.Folder);
         var progress = new TransferProgress(job);
         bool allowParallel = true;

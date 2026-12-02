@@ -18,7 +18,15 @@
    </DockPanel>
    <DockPanel Margin="0,0,0,15">
     <Image DockPanel.Dock="Left" Source="{Binding DisplayCategory, Converter={StaticResource FileIcon}}" Width="43" Height="43" Margin="0,0,12,0"/>
-    <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" Margin="14,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <StackPanel DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right">
+     <TextBlock Text="{Binding TransferSizeText, Converter={StaticResource TranslateText}}" AutomationProperties.AutomationId="TransferTotalSize" FontWeight="SemiBold" TextAlignment="Right"/>
+     <TextBlock Text="{local:Translate Tahmini}" AutomationProperties.AutomationId="TransferEstimatedSize" Foreground="{DynamicResource SunInk}"
+      FontSize="11" TextAlignment="Right">
+      <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+       <Style.Triggers><DataTrigger Binding="{Binding SizeIsEstimated}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+      </Style></TextBlock.Style>
+     </TextBlock>
+    </StackPanel>
     <TextBlock Text="{Binding FileName}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
      TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/>
    </DockPanel>
@@ -40,6 +48,13 @@
     </TextBlock>
     <TextBlock Grid.Column="2" Text="{Binding SpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
    </Grid>
+   <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+    <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
+     <DataTrigger Binding="{Binding TransferEngine}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+    </Style.Triggers></Style></StackPanel.Style>
+    <TextBlock Text="{local:Translate 'İndirme motoru'}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,6,0"/>
+    <TextBlock Text="{Binding TransferEngine}" AutomationProperties.AutomationId="TransferEngine" FontSize="11" FontWeight="SemiBold"/>
+   </StackPanel>
    <TextBlock Text="{Binding Error, Converter={StaticResource TranslateText}}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Error}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
    </TextBlock>

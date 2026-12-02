@@ -100,7 +100,9 @@
       preview.hidden=!poster || !image.complete || !image.naturalWidth;
     }
     const previewLoaded=()=>{if(item.open)updatePreview();};
+    const qualityLoaded=()=>{if(item.open)void refresh();};
     video.addEventListener('loadeddata',previewLoaded);
+    video.addEventListener('loadedmetadata',qualityLoaded);
     const choices=document.createElement('div');
     const status=document.createElement('div');status.className='status';status.setAttribute('role','status');
     const cards=AkisMediaCards.createList(choices,{send,onDownload:download,onUpdate:schedule,
@@ -111,27 +113,36 @@
       if (!item.open || item.busy || item.refreshing) return;
       const page=AkisMedia.youtubePage(location.href);
       const selected=sources(video);
-      const key=page||selected.url;
+      const key=page ? page+'\n'+selected.url : selected.url;
       if (item.lastKey!==key) {
         item.lastKey=key;
         cards.reset('Kaliteler hazırlanıyor…');
         status.textContent='';
         updatePreview();
       }
-      if (page) {
-        cards.setSources([{youtube:true,url:page}]);
+      const youtube=page ? [{youtube:true,url:page}] : [];
+      if (page && !AkisMedia.manifest(selected.url,selected.mime)) {
+        cards.setSources(youtube);
         return;
       }
       const epoch=item.epoch;
       item.refreshing=true;
       try {
         const result=await send({type:'AKIS_RESOLVE',...selected});
-        if (!item.open || epoch!==item.epoch || key!==(AkisMedia.youtubePage(location.href)||sources(video).url)) return;
-        if (!result?.ok) { cards.reset(result?.message || 'Medya seçenekleri alınamadı.'); return; }
-        const files=(result.candidates||[]).map(file=>file.url===selected.url && video.videoHeight>0 ?
-          {...file,height:video.videoHeight} : file);
+        if (!item.open || epoch!==item.epoch || page!==AkisMedia.youtubePage(location.href) || selected.url!==sources(video).url) return;
+        if (!result?.ok) {
+          if (page) cards.setSources(youtube);
+          else cards.reset(result?.message || 'Medya seçenekleri alınamadı.');
+          return;
+        }
         const streams=result.streams||[];
-        const linked=streams.find(stream=>stream.url===selected.url || stream.members?.includes(selected.url));
+        const linked=streams.find(stream=>AkisMedia.matchesPlayer(stream,selected.url));
+        if (page) {
+          cards.setSources(linked ? [{...linked,nativeOnly:true},...youtube] : youtube);
+          return;
+        }
+        const files=(result.candidates||[]).map(file=>file.url===video.currentSrc && video.videoHeight>0 ?
+          {...file,height:video.videoHeight} : file);
         cards.setSources([...files,...(linked?[linked,...streams.filter(stream=>stream!==linked)]:streams)]);
       } finally {
         item.refreshing=false;
@@ -162,7 +173,11 @@
     });
     const outside=event=>{if(item.open&&!event.composedPath().includes(host))close();};
     document.addEventListener('pointerdown',outside,true);
-    item.cleanup=()=>{document.removeEventListener('pointerdown',outside,true);video.removeEventListener('loadeddata',previewLoaded);};
+    item.cleanup=()=>{
+      document.removeEventListener('pointerdown',outside,true);
+      video.removeEventListener('loadeddata',previewLoaded);
+      video.removeEventListener('loadedmetadata',qualityLoaded);
+    };
     const observer = new ResizeObserver(schedule); observer.observe(video); item.observer=observer;
   }
   function layout() {
@@ -231,6 +246,12 @@
   });
   addEventListener('pageshow',scan);
   globalThis.biyomOverlay = {scan};
+  chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+    if (sender.id!==chrome.runtime.id || message?.type!=='AKIS_PLAYER_SOURCES') return;
+    const items=[...overlays.keys()].filter(video=>video.isConnected && /^https?:\/\//i.test(video.currentSrc))
+      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight}));
+    reply({items});
+  });
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(sender.id!==chrome.runtime.id || message?.type!=='AKIS_OVERLAY_STATUS')return;
     scan();

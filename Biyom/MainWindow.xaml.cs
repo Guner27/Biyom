@@ -307,7 +307,7 @@ public partial class MainWindow : Window
             if (j.Status == "Tamamlandı") { j.Cookie = ""; j.Referer = ""; }
             if (cancelled.Remove(j.Id)) Discard(j);
             if (j.Status != "Duraklatıldı") j.ResumeOnSchedule = false;
-            j.TransferStage = ""; j.IsProcessing = false; j.StopSpeedMeasurement();
+            j.TransferStage = ""; j.IsProcessing = false; j.ProcessingPercent = null; j.StopSpeedMeasurement();
             j.Refresh(); SaveState(); UpdateView();
             CompleteProgress(j);
             NotifyFinished(j);

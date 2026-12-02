@@ -37,10 +37,14 @@ internal static class NativeStreamSmoke
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,FRAME-RATE=25,CODECS=\"avc1.64001f,mp4a.40.2\"\nchild.m3u8\n", token);
         string child = await File.ReadAllTextAsync(Path.Combine(source, "ts/child.m3u8"), token);
         await File.WriteAllTextAsync(Path.Combine(source, "ts/missing.m3u8"), child.Replace("part2.ts", "not-found.ts"), token);
+        await File.WriteAllTextAsync(Path.Combine(source, "ts/no-sample.m3u8"), child.Replace("part0.ts", "not-found.ts"), token);
         await File.WriteAllTextAsync(Path.Combine(source, "ts/locked.m3u8"),
             child.Replace("#EXTM3U", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\""), token);
         string mpd = await File.ReadAllTextAsync(Path.Combine(source, "dash/video.mpd"), token);
         await File.WriteAllTextAsync(Path.Combine(source, "dash/dynamic.mpd"), mpd.Replace("type=\"static\"", "type=\"dynamic\""), token);
+        string dashListManifest = await File.ReadAllTextAsync(Path.Combine(source, "dashlist/video.mpd"), token);
+        await File.WriteAllTextAsync(Path.Combine(source, "dashlist/no-height.mpd"),
+            dashListManifest.Replace(" height=\"180\"", ""), token);
         string[] original = await FramesAsync("original.mp4");
 
         await using var server = new FixtureServer(source);
@@ -64,24 +68,39 @@ internal static class NativeStreamSmoke
         await VerifyOutputAsync(ts);
         Console.WriteLine("PASS HLS MPEG-TS → MP4, duraklatma ve tamamlanan parçayı yeniden istemeden devam");
 
+        var tsWithProbe = await InspectJob("ts/child.m3u8", StreamManifest.Hls, "ts-probed.mp4");
+        Check(tsWithProbe.VideoHeight == 180, "TS örneğinden çözünürlük bulunamadı.");
+        var noSample = await InspectJob("ts/no-sample.m3u8", StreamManifest.Hls, "ts-no-sample.mp4");
+        Check(noSample.VideoHeight == 0, "Örneği alınamayan yayın için çözünürlük varsayıldı.");
+
         var fmp4 = await InspectJob("fmp4/media.m3u8", StreamManifest.Hls, "fmp4.mp4");
+        Check(fmp4.VideoHeight == 180, "fMP4 başlangıç bölümünden çözünürlük bulunamadı.");
         await engine.RunStreamAsync(fmp4, tools, token, () => { });
         Check(server.Ranges > 1, "HLS fMP4 bayt aralıkları sunucuya gönderilmedi.");
         await VerifyOutputAsync(fmp4);
         Console.WriteLine("PASS HLS fMP4, başlangıç parçası ve HTTP bayt aralıkları");
 
         var dash = await InspectJob("dash/video.mpd", StreamManifest.Dash, "dash.mp4");
+        var muxProgress = new List<double>();
+        dash.PropertyChanged += (_, _) =>
+        {
+            if (dash.IsProcessing && !dash.IsProgressIndeterminate) muxProgress.Add(dash.Percent);
+        };
         await engine.RunStreamAsync(dash, tools, token, () => { });
+        Check(muxProgress.Count > 1 && muxProgress[0] == 0 && muxProgress.Max() is > 0 and < 100,
+            "FFmpeg birleştirme ilerlemesini tamamlanmadan bildirmedi.");
+        Check(muxProgress.SequenceEqual(muxProgress.Order()), "Birleştirme ilerlemesi geriye gitti.");
         Check(server.Peak >= 2 && server.Peak <= 4, $"Paralel bağlantı sınırı hatalı: {server.Peak}");
         Check(server.Count("/dash/init-stream0.m4s") == 1 && server.Count("/dash/init-stream1.m4s") == 1,
             "DASH görüntü ve ses başlangıç parçaları bulunamadı.");
         await VerifyOutputAsync(dash);
-        Console.WriteLine("PASS DASH SegmentTemplate ve ayrı ses/görüntü, en fazla dört eşzamanlı bağlantı");
+        Console.WriteLine("PASS DASH SegmentTemplate, dört eşzamanlı bağlantı sınırı ve gerçek FFmpeg birleştirme ilerlemesi");
 
-        var dashList = await InspectJob("dashlist/video.mpd", StreamManifest.Dash, "dash-list.mkv", "mkv");
+        var dashList = await InspectJob("dashlist/no-height.mpd", StreamManifest.Dash, "dash-list.mkv", "mkv");
+        Check(dashList.VideoHeight == 180, "DASH başlangıç bölümünden çözünürlük bulunamadı.");
         await engine.RunStreamAsync(dashList, tools, token, () => { });
         await VerifyOutputAsync(dashList);
-        Console.WriteLine("PASS DASH SegmentList ve MKV çıkışı");
+        Console.WriteLine("PASS DASH SegmentList ve MKV çıkışı. Manifestte eksik çözünürlük TS, fMP4 ve DASH örneklerinden doğrulandı");
 
         var missing = await InspectJob("ts/missing.m3u8", StreamManifest.Hls, "missing.mp4");
         await ExpectAsync<HttpRequestException>(() => engine.RunStreamAsync(missing, tools, token, () => { }));
@@ -230,7 +249,7 @@ internal static class NativeStreamSmoke
                 {
                     Interlocked.Increment(ref ranges);
                     var fields = range.Split('-');
-                    (begin, end) = (int.Parse(fields[0]), int.Parse(fields[1]));
+                    (begin, end) = (int.Parse(fields[0]), Math.Min(end, int.Parse(fields[1])));
                 }
                 bool dashSegment = path.StartsWith("/dash/") && path.EndsWith(".m4s");
                 if (dashSegment)

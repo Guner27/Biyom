@@ -2,6 +2,11 @@
 (() => {
   const videoTypes = {'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogg','video/x-matroska':'mkv'};
   const formatOrder = ['mp4','mkv','webm','ogg'];
+  const engineDescriptions = {
+    'biyom':'Biyom indirme motoru',
+    'biyom-first':'Biyom motoru öncelikli, gerekirse yt-dlp',
+    'yt-dlp':'yt-dlp indirme motoru'
+  };
   const number = new Intl.NumberFormat('tr-TR',{maximumFractionDigits:2});
   const styles = `
     .media-cards{min-width:0}
@@ -16,6 +21,7 @@
     .media-cards .choice{box-sizing:border-box;min-width:0;width:100%;display:grid;gap:4px;margin:0;padding:8px 9px;
       text-align:left;border:1px solid #c7dde1;border-radius:9px;background:#fbffff;line-height:1.3;color:#17363d}
     .media-cards .choice:hover{border-color:#689ca3;background:#eef7f7}
+    .media-cards .choice[data-engine^=biyom]{border-right:3px solid #825535}
     .media-cards :is(.choice,summary,select):focus-visible{outline:2px solid #185f64;outline-offset:2px}
     .choice-top{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0}
     .choice .badge{flex:none;font-size:10px;font-weight:700;letter-spacing:.035em;border-radius:5px;
@@ -48,6 +54,12 @@
     return number.format(bytes/1024**3)+' GiB';
   }
 
+  function engineFor(source, option) {
+    if (!source.youtube && (!source.stream || option.streamKey)) return 'biyom';
+    if (source.stream === 'HLS' && option.videoPlaylist) return 'biyom-first';
+    return 'yt-dlp';
+  }
+
   function describe(source, option) {
     const file = !source.youtube && !source.stream;
     const audio = option.audioBitrate > 0;
@@ -76,7 +88,7 @@
     if (file && source.name) details.push(source.name);
     return {kind:audio?'audio':'video',format,quality:audio ? option.audioBitrate+' kbps' : height ? height+'p' : 'Kaynak kalitesi',
       size,fps:Number.isFinite(frameRate) && frameRate > 0 ? number.format(frameRate)+' FPS' : '',
-      detail:details.join(' · ')};
+      detail:details.join(' · '),engine:engineFor(source,option)};
   }
 
   function sourceId(source) {
@@ -113,6 +125,9 @@
 
     function card(item) {
       const button=doc.createElement('button');button.type='button';button.className='choice';button.dataset.output=item.kind;
+      button.dataset.engine=item.engine;
+      button.title=engineDescriptions[item.engine];
+      button.setAttribute('aria-description',button.title);
       const top=doc.createElement('span');top.className='choice-top';
       for (const [style,value] of [['badge',item.format.toUpperCase()],['choice-quality',item.quality],
         ['choice-size',item.size],['choice-fps',item.fps]]) {
@@ -147,6 +162,7 @@
         const reply=record.reply;
         if (!reply?.ok) continue;
         for (const option of reply.options || []) {
+          if (source.nativeOnly && engineFor(source,option)==='yt-dlp') continue;
           const containers=option.container?[option.container]:['mp4','mkv'];
           for (const name of containers) items.push(itemFor(source,{...option,container:name}));
         }
@@ -159,7 +175,8 @@
       const audio=unique.filter(item=>item.kind==='audio');
       const videoFormats=formatOrder.filter(name=>video.some(item=>item.format===name));
       const activeFormat=videoFormats.includes(selectedFormat) ? selectedFormat : videoFormats[0];
-      const shown=video.filter(item=>item.format===activeFormat).sort((a,b)=>(b.height || 0)-(a.height || 0));
+      const shown=video.filter(item=>item.format===activeFormat).sort((a,b)=>(b.height || 0)-(a.height || 0) ||
+        Number(a.engine==='yt-dlp')-Number(b.engine==='yt-dlp'));
       const pending=[...records.values()].some(record=>record.state==='queued' || record.state==='pending');
       status.textContent=notice || (pending ? (unique.length?'Diğer seçenekler hazırlanıyor…':'Kaliteler hazırlanıyor…') :
         unique.length ? '' : [...records.values()].find(record=>record.reply?.message)?.reply.message ||

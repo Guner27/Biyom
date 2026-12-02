@@ -23,7 +23,7 @@ try
         int[] audio = [];
         if (stream)
         {
-            try { video = await StreamManifest.InspectAsync(request.Url, request.Mime, request.SourcePage, timeout.Token); }
+            try { video = await StreamManifest.InspectAsync(request.Url, request.Mime, request.SourcePage, timeout.Token, root); }
             catch (InvalidDataException) { throw; }
             catch (Exception ex) when (ex is NotSupportedException or System.Net.Http.HttpRequestException or IOException) { }
         }
@@ -37,7 +37,7 @@ try
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
             Options: video, AudioBitrates: audio);
     }
-    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.8).");
+    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.9).");
     else
     {
         using var pipe = new NamedPipeClientStream(".", Protocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

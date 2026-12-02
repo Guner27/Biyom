@@ -17,6 +17,8 @@ public static class YoutubeDownload
 
     public static async Task RunAsync(DownloadJob job, CancellationToken token, Action checkpoint)
     {
+        job.TransferEngine = "yt-dlp";
+        job.EstimatedTotal = null;
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
             throw new IOException("Geçersiz medya adresi.");
         string root = AppContext.BaseDirectory;
@@ -57,7 +59,7 @@ public static class YoutubeDownload
             "--downloader-args", "ffmpeg_i:-xerror",
             ..outputOptions,
             "--newline", "--progress", "--progress-delta", "0.5",
-            "--progress-template", "download:BIYOM-PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(info.format_id)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
+            "--progress-template", "download:BIYOM-PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(info.format_id)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(progress.total_bytes_estimate)s",
             "--progress-template", "postprocess:BIYOM-POST:%(progress.postprocessor)s",
             "--print", "after_move:filepath", "-o", Path.Combine(work.Replace("%", "%%"), "video.%(ext)s"), "--", job.Url
         ];
@@ -65,7 +67,7 @@ public static class YoutubeDownload
         using var cancel = token.Register(StopProcess);
         job.Status = "İndiriliyor";
         job.Error = "";
-        job.Total = estimate.sourceBytes;
+        job.EstimatedTotal = estimate.sourceBytes;
         SetStage(job.Container == "mp3" ? "Ses indiriliyor" : "Medya indiriliyor");
         checkpoint();
 
@@ -104,7 +106,7 @@ public static class YoutubeDownload
 
         void ReportProgress(string[] values)
         {
-            if (values.Length != 8 || values[4] is not ("downloading" or "finished")) return;
+            if (values.Length is not (8 or 9) || values[4] is not ("downloading" or "finished")) return;
             bool finished = values[4] == "finished";
             bool audioOnly = job.Container == "mp3" || values[2] == "none";
             bool videoOnly = !audioOnly && values[3] == "none";
@@ -112,19 +114,16 @@ public static class YoutubeDownload
             string trackId = values[5] is "" or "NA" ? label : values[5];
             tracks.TryGetValue(trackId, out var previous);
             long? total = MediaTrackProgress.ParseBytes(values[1]) ?? previous?.Total;
+            long? approximate = values.Length == 9 ? MediaTrackProgress.ParseBytes(values[8]) ?? previous?.EstimatedTotal : null;
             long received = MediaTrackProgress.ParseBytes(values[0]) ?? (finished ? total : previous?.Received) ?? 0;
             if (finished) total = received > 0 ? received : total;
-            else if (total is not null && total < received) total = received;
+            else if (total < received) total = null;
             long fragmentCount = MediaTrackProgress.ParseBytes(values[7]) ?? previous?.FragmentCount ?? 0;
             long fragmentIndex = finished && fragmentCount > 0 ? fragmentCount :
                 MediaTrackProgress.ParseBytes(values[6]) ?? previous?.FragmentIndex ?? 0;
-            tracks[trackId] = new(label, received, total, finished, fragmentIndex, fragmentCount);
-            job.MediaTracks = tracks.Values.ToArray();
-            job.Received = job.MediaTracks.Sum(track => track.Received);
-            bool allTrackSizesKnown = job.MediaTracks.All(track => track.Total is > 0) &&
-                (tracks.Count > 1 || !videoOnly && !audioOnly || job.Container == "mp3");
-            job.Total = allTrackSizesKnown ? job.MediaTracks.Sum(track => track.Total!.Value) :
-                estimate.sourceBytes > job.Received ? estimate.sourceBytes : null;
+            tracks[trackId] = new(label, received, total, finished, fragmentIndex, fragmentCount, approximate);
+            bool allTracksPresent = tracks.Count > 1 || !videoOnly && !audioOnly || job.Container == "mp3";
+            job.UpdateMediaProgress(tracks.Values.ToArray(), allTracksPresent, estimate.sourceBytes);
             // The first report for a track can include bytes resumed from disk.
             if (previous is null) job.BeginSpeedMeasurement();
             else job.SampleSpeed();
@@ -191,9 +190,11 @@ public static class YoutubeDownload
         job.FileName = Path.GetFileName(destination);
         job.Received = new FileInfo(destination).Length;
         job.Total = job.Received;
+        job.EstimatedTotal = null;
         job.StopSpeedMeasurement();
         job.TransferStage = "";
         job.IsProcessing = false;
+        job.ProcessingPercent = null;
         job.Status = "Tamamlandı";
         job.Refresh();
         checkpoint();

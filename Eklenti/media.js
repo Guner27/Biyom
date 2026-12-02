@@ -40,6 +40,9 @@
     const candidates = [...new Map([...(direct ? [direct] : []),...seen].map(v=>[v.url,v])).values()];
     return {direct:direct || null, candidates, streams:observed.filter(v=>v.stream)};
   }
+  function matchesPlayer(source, url) {
+    return !!url && (source.url === url || source.members?.includes(url) === true);
+  }
   function qualityGroups(options) {
     const groups = new Map();
     for (const option of options) {
@@ -70,7 +73,7 @@
   function isFilePath(pathname) {
     return /\.(?:zip|rar|7z|tar|gz|bz2|xz|pdf|doc[xm]?|xls[xm]?|ppt[xm]?|txt|csv|epub|odt|mp3|wav|m4a|flac|mp4|mkv|webm|mov|avi|msi|exe|msix|appx|iso|dmg|apk|bin)$/i.test(pathname);
   }
-  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,qualityGroups,youtubePage,isFilePath});
+  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,qualityGroups,youtubePage,isFilePath,matchesPlayer});
 })();
 
 

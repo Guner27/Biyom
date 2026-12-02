@@ -14,6 +14,8 @@ public sealed partial class DownloadEngine
 {
     internal async Task RunStreamAsync(DownloadJob job, string toolsRoot, CancellationToken token, Action checkpoint)
     {
+        job.TransferEngine = "Biyom";
+        job.EstimatedTotal = null;
         if (job.Container is not ("mp4" or "mkv")) throw new ArgumentException("Medya çıktı biçimi geçersiz.");
         string ffmpeg = YoutubeTools.Tool(toolsRoot, "ffmpeg");
         string work = DownloadStorage.YoutubeFolder(job);
@@ -35,16 +37,16 @@ public sealed partial class DownloadEngine
             return new MediaPieces(track, pieces);
         }).ToArray();
         var remaining = new Queue<(MediaPieces Track, MediaPiece Piece)>();
-        foreach (var track in tracks)
-            foreach (var piece in track.Pieces)
+        int maxPieces = tracks.Max(track => track.Pieces.Length);
+        for (int index = 0; index < maxPieces; index++)
+            foreach (var track in tracks)
             {
+                if (index >= track.Pieces.Length) continue;
+                var piece = track.Pieces[index];
                 var file = new FileInfo(piece.Path);
                 if (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 && file.Length > 0 &&
                     (!piece.Piece.Length.HasValue || file.Length == piece.Piece.Length))
-                {
-                    track.Bytes += file.Length;
-                    if (!piece.Piece.Initialization) track.Finished++;
-                }
+                    track.Record(piece, file.Length);
                 else remaining.Enqueue((track, piece));
             }
 
@@ -74,7 +76,8 @@ public sealed partial class DownloadEngine
         Report();
         job.StopSpeedMeasurement();
         job.IsProcessing = true;
-        job.TransferStage = "Ses ve görüntü birleştiriliyor";
+        job.ProcessingPercent = null;
+        job.TransferStage = "Akış parçaları hazırlanıyor";
         job.Refresh();
         string output = Path.Combine(work, "stream-output." + job.Container);
         File.Delete(output);
@@ -88,14 +91,19 @@ public sealed partial class DownloadEngine
         for (int index = 0; index < tracks.Length; index++)
             inputs.Add(await PrepareStreamInputAsync(work, tracks[index], index, token));
 
-        var arguments = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-abort_on", "empty_output" };
+        job.TransferStage = plan.RequiresAudio ? "Ses ve görüntü birleştiriliyor" : "Video biçimi hazırlanıyor";
+        bool hasDuration = double.IsFinite(plan.DurationSeconds) && plan.DurationSeconds > 0;
+        job.ProcessingPercent = hasDuration ? 0d : null;
+        job.Refresh();
+        var arguments = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-abort_on", "empty_output",
+            "-progress", "pipe:1", "-nostats" };
         foreach (string input in inputs)
             arguments.AddRange(["-protocol_whitelist", "file", "-i", input]);
         arguments.AddRange(plan.RequiresAudio ? ["-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0", "-map", "0:a:0?"]);
         arguments.AddRange(["-c", "copy"]);
         if (job.Container == "mp4") arguments.AddRange(["-movflags", "+faststart"]);
         arguments.Add(output);
-        await RemuxStreamAsync(ffmpeg, arguments, token);
+        await RemuxStreamAsync(ffmpeg, arguments, ReportMuxProgress, token);
         if (!File.Exists(output) || new FileInfo(output).Length == 0)
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
@@ -103,14 +111,22 @@ public sealed partial class DownloadEngine
         YoutubeDownload.Publish(job, output, checkpoint);
         return;
 
+        void ReportMuxProgress(long elapsedMicroseconds)
+        {
+            if (!hasDuration || token.IsCancellationRequested) return;
+            double percent = Math.Clamp(elapsedMicroseconds / (plan.DurationSeconds * 10_000d), 0, 99.9);
+            if (percent <= job.ProcessingPercent.GetValueOrDefault()) return;
+            job.ProcessingPercent = percent;
+            job.Refresh();
+        }
+
         Task<HttpResponseMessage> FetchManifestAsync(Uri address, CancellationToken cancellation) =>
             RequestAsync(address.AbsoluteUri, null, null, null, cancellation, job: job, streamReferer: uri => StreamManifest.Referrer(job.SourcePage, uri));
 
         void Report()
         {
-            job.Received = tracks.Sum(track => track.Bytes);
-            job.MediaTracks = tracks.Select(track => new MediaTrackProgress(track.Track.Label, track.Bytes, null,
-                track.Finished == track.Count, track.Finished, track.Count)).ToArray();
+            job.UpdateMediaProgress(tracks.Select(track => track.Progress()).ToArray(),
+                allTracksPresent: true, reportExactTotal: false);
             job.Refresh();
         }
 
@@ -125,8 +141,7 @@ public sealed partial class DownloadEngine
                     await DownloadMediaPieceAsync(job, item.Piece, group.Token);
                     lock (gate)
                     {
-                        item.Track.Bytes += new FileInfo(item.Piece.Path).Length;
-                        if (!item.Piece.Piece.Initialization) item.Track.Finished++;
+                        item.Track.Record(item.Piece, new FileInfo(item.Piece.Path).Length);
                         if (lastReport.ElapsedMilliseconds >= 250)
                         {
                             Report();
@@ -227,13 +242,23 @@ public sealed partial class DownloadEngine
         return input;
     }
 
-    private static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, CancellationToken token)
+    private static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, Action<long> onProgress, CancellationToken token)
     {
-        var start = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(ffmpeg)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true
+        };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("FFmpeg başlatılamadı.");
         using var cancellation = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
         var error = process.StandardError.ReadToEndAsync();
+        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        {
+            const string prefix = "out_time_us=";
+            if (line.StartsWith(prefix, StringComparison.Ordinal) &&
+                long.TryParse(line.AsSpan(prefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out long time))
+                onProgress(time);
+        }
         await process.WaitForExitAsync();
         token.ThrowIfCancellationRequested();
         var diagnostic = await error;
@@ -247,7 +272,30 @@ public sealed partial class DownloadEngine
         public StreamTrack Track { get; } = track;
         public MediaPiece[] Pieces { get; } = pieces;
         public int Count { get; } = pieces.Count(entry => !entry.Piece.Initialization);
-        public int Finished { get; set; }
-        public long Bytes { get; set; }
+        private readonly double totalSeconds = pieces.Sum(entry => entry.Piece.Seconds);
+        private readonly long? knownBytes = pieces.All(entry => entry.Piece.Length is > 0)
+            ? SumKnownBytes(pieces) : null;
+        private int finished;
+        private long mediaBytes;
+        private double completedSeconds;
+        public long Bytes { get; private set; }
+
+        public void Record(MediaPiece entry, long bytes)
+        {
+            Bytes += bytes;
+            if (entry.Piece.Initialization) return;
+            finished++;
+            mediaBytes += bytes;
+            completedSeconds += entry.Piece.Seconds;
+        }
+
+        public MediaTrackProgress Progress() => new(Track.Label, Bytes, null, finished == Count, finished, Count,
+            knownBytes ?? MediaTrackProgress.EstimateFromFragments(mediaBytes, Bytes - mediaBytes, finished, Count, completedSeconds, totalSeconds));
+
+        private static long? SumKnownBytes(IEnumerable<MediaPiece> entries)
+        {
+            decimal sum = entries.Sum(entry => (decimal)entry.Piece.Length!.Value);
+            return sum <= long.MaxValue ? (long)sum : null;
+        }
     }
 }

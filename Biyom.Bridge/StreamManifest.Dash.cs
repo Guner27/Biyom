@@ -74,8 +74,8 @@ public static partial class StreamManifest
         {
             var video = ReadTrack(choice.VideoId);
             return choice.AudioId.Length == 0
-                ? new([new("Görüntü", video, false)], false)
-                : new([new("Görüntü", video, false), new("Ses", ReadTrack(choice.AudioId), false)], true);
+                ? new([new("Görüntü", video, false)], false, seconds)
+                : new([new("Görüntü", video, false), new("Ses", ReadTrack(choice.AudioId), false)], true, seconds);
         }
 
         private StreamPiece[] ReadTrack(string id)

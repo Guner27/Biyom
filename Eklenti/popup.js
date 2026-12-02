@@ -30,14 +30,18 @@ document.adoptedStyleSheets=[...document.adoptedStyleSheets,cardStyle];
       onDownload: (request,button)=>sendDownload({...request,title:tab.title||'Video'},button)
     });
     const youtube=AkisMedia.youtubePage(tab.url);
-    if (youtube) {
-      cards.setSources([{youtube:true,tabId:tab.id,url:youtube}]);
+    const youtubeSources=youtube ? [{youtube:true,tabId:tab.id,url:youtube}] : [];
+    if (youtube) cards.setSources(youtubeSources);
+    else cards.reset('Kaliteler hazırlanıyor…');
+    const result=await chrome.runtime.sendMessage({type:'AKIS_TAB_SOURCES',tabId:tab.id});
+    if (!result.ok) {
+      if (!youtube) cards.reset(result.message || 'Bu sekmedeki medya listesi okunamadı.');
       return;
     }
-    cards.reset('Kaliteler hazırlanıyor…');
-    const result=await chrome.runtime.sendMessage({type:'AKIS_TAB_SOURCES',tabId:tab.id});
-    if (!result.ok) { cards.reset(result.message || 'Bu sekmedeki medya listesi okunamadı.'); return; }
-    cards.setSources((result.candidates||[]).map(source=>({...source,tabId:tab.id})));
+    const candidates=(result.candidates||[]).map(source=>({...source,tabId:tab.id}));
+    const matched=youtube ? candidates.filter(source=>source.stream && source.playerMatch)
+      .map(source=>({...source,nativeOnly:true})) : candidates;
+    cards.setSources([...matched,...youtubeSources]);
   } catch { sources.textContent='Bu sekmedeki medya listesi okunamadı.'; }
 })();
 

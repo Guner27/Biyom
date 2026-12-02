@@ -61,7 +61,8 @@ async function prepareStream(details,media,scope) {
       (!details.documentUrl && AkisMedia.youtubePage((await chrome.tabs.get(tabId).catch(() => null))?.url))) return;
   if (media.stream === 'HLS') {
     await hls.prepare(scope,media);
-    if (hls.info(scope,media.url)?.options.length) return;
+    const preview = hls.info(scope,media.url);
+    if (preview?.options.length && !preview.missingVideoQuality) return;
     const manifests = await stored(tabId,frameId,documentId);
     const master = manifests.find(item => item.stream === 'HLS' && item.url !== media.url && AkisHls.masterName(item.name));
     if (master) await hls.prepare(scope,master);
@@ -75,9 +76,18 @@ async function prepareStream(details,media,scope) {
 async function tabMedia(tabId) {
   const frames = await chrome.webNavigation.getAllFrames({tabId});
   const current = (frames || []).filter(activeDocument);
-  const lists = await Promise.all(current.map(async frame =>
-    grouped(await stored(tabId,frame.frameId,frame.documentId),keyFor(tabId,frame.frameId,frame.documentId))
-      .map(media => ({...media,frameId:frame.frameId,documentId:frame.documentId}))));
+  const lists = await Promise.all(current.map(async frame => {
+    const sources = grouped(await stored(tabId,frame.frameId,frame.documentId),keyFor(tabId,frame.frameId,frame.documentId));
+    if (!sources.length) return [];
+    const players = await chrome.tabs.sendMessage(tabId,{type:'AKIS_PLAYER_SOURCES'},{frameId:frame.frameId}).catch(() => null);
+    const items = Array.isArray(players?.items) ? players.items : [];
+    return sources.map(media => {
+      const linked = items.find(item => AkisMedia.matchesPlayer(media,item?.url));
+      const height = !media.stream && linked && Number.isInteger(linked.height) && linked.height > 0 && linked.height <= 8640
+        ? linked.height : undefined;
+      return {...media,frameId:frame.frameId,documentId:frame.documentId,playerMatch:!!linked,height};
+    });
+  }));
   return [...new Map(lists.flat().sort((a,b) => a.time-b.time).map(media => [media.url,media])).values()]
     .sort((a,b) => Number(!!b.hlsMaster)-Number(!!a.hlsMaster) ||
       Number(!!b.stream)-Number(!!a.stream) || b.time-a.time);
@@ -285,8 +295,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       if (message.type === 'AKIS_STREAM_FORMATS') {
         if (source.stream === 'HLS') {
           await hls.prepare(scope,source,true);
-          const options = hls.info(scope,url)?.options;
-          if (options?.length) return {ok:true,options};
+          const preview = hls.info(scope,url);
+          if (preview?.options.length && !preview.missingVideoQuality) return {ok:true,options:preview.options};
+          const resolved = await streamFormats(scope,source,context.sourcePage,true);
+          return resolved?.ok && resolved.options?.length || !preview?.options.length
+            ? resolved : {ok:true,options:preview.options};
         }
         return streamFormats(scope,source,context.sourcePage,true);
       }

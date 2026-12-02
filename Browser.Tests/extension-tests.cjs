@@ -55,15 +55,21 @@ const visible=value=>JSON.parse(JSON.stringify(value));
 test('Medya kartı biçim, kalite, boyut, FPS ve codec bilgilerini ayrı alanlarda gösterir',()=>{
   const video={height:1080,container:'mp4',frameRate:25,videoCodec:'av01.0.08M.08',
     label:'1080p · 25 FPS · AV1 · AAC · Türkçe ses · ≈ 902.1 MB'};
-  const expected={kind:'video',format:'mp4',quality:'1080p',size:'≈ 902,1 MiB',fps:'25 FPS',detail:'AV1 · AAC · Türkçe ses'};
+  const expected={kind:'video',format:'mp4',quality:'1080p',size:'≈ 902,1 MiB',fps:'25 FPS',detail:'AV1 · AAC · Türkçe ses',engine:'yt-dlp'};
   for (const source of [{youtube:true},{stream:'HLS'},{stream:'DASH'}])
     assert.deepEqual(visible(cards.describe(source,video)),expected);
 });
 test('Doğrudan MP4 ve MP3 kartları eksik bilgileri boş bırakır',()=>{
   assert.deepEqual(visible(cards.describe({mime:'video/mp4',name:'klip.mp4'},{size:8*1024*1024})),
-    {kind:'video',format:'mp4',quality:'Kaynak kalitesi',size:'8 MiB',fps:'',detail:'klip.mp4'});
+    {kind:'video',format:'mp4',quality:'Kaynak kalitesi',size:'8 MiB',fps:'',detail:'klip.mp4',engine:'biyom'});
   assert.deepEqual(visible(cards.describe({youtube:true},{audioBitrate:320,container:'mp3'})),
-    {kind:'audio',format:'mp3',quality:'320 kbps',size:'',fps:'',detail:''});
+    {kind:'audio',format:'mp3',quality:'320 kbps',size:'',fps:'',detail:'',engine:'yt-dlp'});
+});
+test('Kart motoru doğrudan, yerel akış, HLS öncelikli ve yt-dlp yollarını ayırır',()=>{
+  assert.equal(cards.describe({stream:'HLS'},{height:720,container:'mp4',videoPlaylist:'https://site.test/high.m3u8'}).engine,'biyom-first');
+  assert.equal(cards.describe({stream:'DASH'},{height:720,container:'mp4',streamKey:'a'.repeat(64)}).engine,'biyom');
+  assert.equal(cards.describe({stream:'DASH'},{height:720,container:'mp4',videoId:'video-1'}).engine,'yt-dlp');
+  assert.match(cards.styles,/data-engine\^=biyom.*border-right:3px solid #825535/);
 });
 const manifest=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8'));
 test('Manifest V3 ve gerekli en az izinler',()=> {
@@ -74,12 +80,12 @@ test('Manifest V3 ve gerekli en az izinler',()=> {
 });
 const handlers={}, memory={}, calls=[], downloads=new Map(), operations=[];
 let takeover=false, allowCookies=false, navigation=null, frames=[], pageFiles=null, tabUrl='https://site.test/page';
-const hlsBodies=new Map(), hlsReads=[];
+const hlsBodies=new Map(), hlsReads=[], playerSources=new Map();
 const chrome={
   extension:{inIncognitoContext:false},
  runtime:{id:'test-id',getURL:p=>'chrome-extension://test-id/'+p,
  onMessage:{addListener:fn=>handlers.message=fn},sendNativeMessage:async(host,request)=>{calls.push({host,request});return {ok:true,message:'eklendi'};}},
-  tabs:{onRemoved:{addListener:fn=>handlers.removed=fn},sendMessage:async(tabId,message)=> message?.type==='AKIS_SCAN_PAGE_FILES' ? pageFiles : undefined,get:async()=>({url:tabUrl})},
+  tabs:{onRemoved:{addListener:fn=>handlers.removed=fn},sendMessage:async(tabId,message,options)=> message?.type==='AKIS_SCAN_PAGE_FILES' ? pageFiles : playerSources.get(options?.frameId),get:async()=>({url:tabUrl})},
  contextMenus:{onClicked:{addListener:fn=>handlers.context=fn}},
  permissions:{request:async()=>{operations.push('permission');return allowCookies;}},
  cookies:{getAllCookieStores:async()=>[{id:'normal',tabIds:[7]}],
@@ -339,6 +345,48 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.equal(handoffs[0].hlsVideoPlaylist,video);assert.equal(handoffs[0].hlsAudioPlaylist,audio);
   } finally {frames=[];hlsBodies.clear();}
  });
+ await check('Eksik çözünürlüklü HLS ana listesi yerel çözümleyicide tamamlanır',async()=>{
+  const url='https://cdn.test/partial-quality/master.m3u8', selected='https://cdn.test/partial-quality/high.m3u8';
+  hlsBodies.set(url,[
+    '#EXTM3U','#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,CODECS="avc1.42e01e"','low.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=1300000,CODECS="avc1.42e01e"', 'high.m3u8'
+  ].join('\n'));
+  const from=sender(3,'partial-quality');
+  frames=[{frameId:3,documentId:'partial-quality',url:from.url}];
+  const requests=[];
+  chrome.runtime.sendNativeMessage=async(host,request)=>{
+    requests.push(request);
+    return {ok:true,options:[{height:720,container:'mp4',streamKey:'d'.repeat(64)}]};
+  };
+  try {
+    handlers.headers({tabId:7,frameId:3,documentId:'partial-quality',type:'xmlhttprequest',method:'GET',
+      statusCode:200,url,responseHeaders:[{name:'Content-Type',value:'application/vnd.apple.mpegurl'}]});
+    await wait();
+    playerSources.set(3,{items:[{url:selected,height:720}]});
+    const list=await message({type:'AKIS_TAB_SOURCES',tabId:7},popup);
+    assert.equal(list.candidates[0].playerMatch,true);
+    assert.equal(list.candidates[0].height,undefined);
+    const formats=await message({type:'AKIS_STREAM_FORMATS',url},from);
+    assert.equal(formats.options[0].height,720);
+    assert.equal(formats.options[0].streamKey,'d'.repeat(64));
+    assert.equal(requests.filter(request=>request.action==='inspect-stream').length,1);
+  } finally {frames=[];hlsBodies.clear();playerSources.clear();}
+ });
+ await check('Araç çubuğu çözünürlüğü yalnızca kaynak adresi oynatıcıyla aynıysa gösterir',async()=>{
+   const from=sender(5,'read-dimensions'), played='https://cdn.test/cur.mp4', other='https://cdn.test/other.mp4';
+   frames=[{frameId:5,documentId:'read-dimensions',url:from.url}];
+   try {
+     for (const url of [played,other])
+       handlers.headers({tabId:7,frameId:5,documentId:'read-dimensions',type:'media',method:'GET',statusCode:200,url,
+         responseHeaders:[{name:'Content-Type',value:'video/mp4'}]});
+     playerSources.set(5,{items:[{url:played,height:480},{url:'https://cdn.test/unobserved.mp4',height:720}]});
+     await wait();
+     const {candidates}=await message({type:'AKIS_TAB_SOURCES',tabId:7},popup);
+     assert.equal(candidates.length,2);
+     assert.equal(candidates.find(source=>source.url===played).height,480);
+     assert.equal(candidates.find(source=>source.url===other).height,undefined);
+   } finally {frames=[];playerSources.clear();}
+ });
  await check('MP4 Referer yalnızca gözlenen istek ve doğru belge için aktarılır',async()=>{
   const url='https://cdn.test/private.mp4', referer='https://video.test/vod/5';
   const source=sender(3,'ref-doc');
@@ -414,7 +462,7 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.deepEqual(received,[first,second]);
     handlers.removed(tabId);
     await wait();
-    assert.ok(!memory['akis-quality-cache-v2'].some(([key])=>key.startsWith('42:')));
+    assert.ok(!memory['akis-quality-cache-v3'].some(([key])=>key.startsWith('42:')));
   } finally {resolveFirst(firstResult);navigation=null;tabUrl='https://site.test/page';}
  });
  await check('Başarısız arka plan sorgusu menüden yeniden denenebilir',async()=>{

@@ -25,7 +25,7 @@
     const media = new Map();
     const children = new Set();
     const options = [];
-    let variant;
+    let variant, missingVideoQuality=false;
     for (const line of lines) {
       if (line.startsWith('#EXT-X-SESSION-KEY:')) {
         const key = attributes(line);
@@ -52,7 +52,8 @@
       variant = null;
       if (!videoPlaylist) continue;
       children.add(videoPlaylist);
-      if (!(height > 0 && height <= 8640) || (codecs && !videoCodec) || !audio?.length) continue;
+      if ((codecs && !videoCodec) || !audio?.length) continue;
+      if (!(height > 0 && height <= 8640)) { missingVideoQuality=true; continue; }
       const kinds = !videoCodec || /^(?:avc[13]|hvc1|hev1|av01|vp09)(?:\.|$)/i.test(videoCodec) ? ['mp4','mkv'] : ['mkv'];
       const friendly = /^(?:avc[13])/.test(videoCodec) ? 'H.264' : /^av01/.test(videoCodec) ? 'AV1' :
         /^vp09/.test(videoCodec) ? 'VP9' : /^(?:hvc1|hev1)/.test(videoCodec) ? 'HEVC' : videoCodec;
@@ -66,7 +67,7 @@
       }
     }
     const distinct = new Map(options.map(option => [JSON.stringify([option.container,option.videoPlaylist,option.audioPlaylist]),option]));
-    return {children,options:[...distinct.values()].sort((a,b) => b.height-a.height).slice(0,64)};
+    return {children,missingVideoQuality,options:[...distinct.values()].sort((a,b) => b.height-a.height).slice(0,64)};
   }
 
   function masterName(name) {
