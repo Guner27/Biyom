@@ -3,9 +3,9 @@
   const videoTypes = {'video/mp4':'mp4','video/webm':'webm','video/ogg':'ogg','video/x-matroska':'mkv'};
   const formatOrder = ['mp4','mkv','webm','ogg'];
   const engineDescriptions = {
-    'biyom':'Biyom indirme motoru',
-    'biyom-first':'Biyom motoru öncelikli, gerekirse yt-dlp',
-    'yt-dlp':'yt-dlp indirme motoru'
+    'biyom':'İndirme Sağlayıcısı · Biyom',
+    'biyom-first':'İndirme Sağlayıcısı · Öncelikle Biyom, gerekirse yt-dlp',
+    'yt-dlp':'İndirme Sağlayıcısı · yt-dlp'
   };
   const number = new Intl.NumberFormat('tr-TR',{maximumFractionDigits:2});
   const styles = `

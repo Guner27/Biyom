@@ -15,10 +15,20 @@ public partial class CompletedWindow : Window
         DataContext = job;
     }
 
-    private void Open_Click(object sender, RoutedEventArgs e) => DownloadFileActions.Open(this, job.FinalPath, chooseApplication: false);
-    private void OpenWith_Click(object sender, RoutedEventArgs e) => DownloadFileActions.Open(this, job.FinalPath, chooseApplication: true);
-    private void OpenFolder_Click(object sender, RoutedEventArgs e) =>
-        DownloadFileActions.OpenFolder(this, Path.GetDirectoryName(job.FinalPath) ?? job.Folder);
+    private void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (DownloadFileActions.Open(this, job.FinalPath, chooseApplication: false, job)) Close();
+    }
+
+    private void OpenWith_Click(object sender, RoutedEventArgs e)
+    {
+        if (DownloadFileActions.Open(this, job.FinalPath, chooseApplication: true, job)) Close();
+    }
+
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (DownloadFileActions.OpenFolder(this, Path.GetDirectoryName(job.FinalPath) ?? job.Folder, job)) Close();
+    }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

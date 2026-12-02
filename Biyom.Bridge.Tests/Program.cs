@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 
 string root = Path.GetFullPath(args.First());
+if (args.Contains("--window-focus")) { WindowFocusSmoke.Run(root); return; }
 if (args.Contains("--stream-fixtures"))
 {
     await NativeStreamSmoke.RunAsync(root);
@@ -391,12 +392,15 @@ try
             await ClickControl("PauseDownload-" + jobId);
             await ClickControl("ResumeDownload-" + jobId);
             await ClickControl("CancelTransfer-" + jobId);
+            var matchingButton = new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, desktop!.Id),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "CancelTransfer-" + jobId));
             for (int n = 0; n < 50; n++)
             {
                 using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "downloads.json")));
                 var item = data.RootElement.EnumerateArray().Single(row => row.GetProperty("BrowserRequestId").GetString() == offer.RequestId);
                 Check(item.GetProperty("FileName").GetString() == "secilen-ad.webm", "Düzenlenen dosya adı kayboldu.");
-                if (item.GetProperty("Status").GetString() == "İptal edildi") return;
+                if (item.GetProperty("Status").GetString() == "İptal edildi" &&
+                    AutomationElement.RootElement.FindFirst(TreeScope.Descendants, matchingButton) is null) return;
                 await Task.Delay(100);
             }
             throw new Exception("İptal edilen aktarımın durumu kaydedilmedi.");

@@ -15,7 +15,7 @@
    <DockPanel Margin="0,0,0,15" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
     <Button DockPanel.Dock="Right" Content="×" Click="Close_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="{local:Translate 'Pencereyi kapat'}"/>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-     <Image Source="Assets/biyom.png" Width="31" Height="31" Margin="0,0,9,0"/>
+     <Image Source="{StaticResource TransferHeaderLogo}" RenderOptions.BitmapScalingMode="HighQuality" Width="31" Height="31" Margin="0,0,9,0"/>
      <TextBlock Text="{local:Translate 'İndirme tamamlandı'}" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </StackPanel>
    </DockPanel>

@@ -16,6 +16,8 @@ public sealed record DownloadPart(long Start, long End, long Received, string St
     public string BytesText => DownloadJob.Format(Received) + " / " + DownloadJob.Format(End - Start + 1);
 }
 
+internal sealed record TransferPartLane(string Label, DownloadPart[] Parts);
+
 public sealed class DownloadJob : INotifyPropertyChanged
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -39,6 +41,7 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public string DisplayStatus => TransferStage.Length == 0 ? Status : TransferStage;
     [JsonIgnore] public DownloadPart[] Parts { get; internal set; } = [];
     [JsonIgnore] internal MediaTrackProgress[] MediaTracks { get; set; } = [];
+    [JsonIgnore] internal TransferPartLane[] MediaPartLanes { get; set; } = [];
     public string Container { get; set; } = "mkv";
     public bool MediaOnly { get; set; }
     public bool GeneralFile { get; set; }
@@ -254,7 +257,6 @@ public sealed partial class DownloadEngine : IDisposable
                 TimeSpan delay = ex.RetryAfter ?? TimeSpan.FromSeconds(1 << attempt);
                 if (delay > TimeSpan.FromMinutes(5))
                     throw new IOException("Sunucu uzun bir bekleme süresi istedi. Daha sonra Devam Et ile yeniden deneyin.", ex);
-                DownloadStorage.Log(job, ex, "retry", attempt + 1);
                 job.StopSpeedMeasurement();
                 job.Status = "Yeniden denenecek";
                 job.Error = $"Geçici indirme hatası. {Math.Ceiling(delay.TotalSeconds)} sn sonra deneme {attempt + 1}/3.";

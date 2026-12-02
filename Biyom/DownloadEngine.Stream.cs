@@ -33,9 +33,10 @@ public sealed partial class DownloadEngine
             string layout = JsonSerializer.Serialize(track.Pieces);
             string prefix = $"track-{index}-{UrlKey(layout).Replace('/', '_').Replace('+', '-')}";
             var pieces = track.Pieces.Select((piece, n) =>
-                new MediaPiece(piece, Path.Combine(work, $"{prefix}-{n:D5}." + (track.Hls && !track.Pieces[0].Initialization ? "ts" : "mp4")))).ToArray();
+                new MediaPiece(n, piece, Path.Combine(work, $"{prefix}-{n:D5}." + (track.Hls && !track.Pieces[0].Initialization ? "ts" : "mp4")))).ToArray();
             return new MediaPieces(track, pieces);
         }).ToArray();
+        job.MediaPartLanes = tracks.Select(track => new TransferPartLane(track.Track.Label, track.MapParts)).ToArray();
         var remaining = new Queue<(MediaPieces Track, MediaPiece Piece)>();
         int maxPieces = tracks.Max(track => track.Pieces.Length);
         for (int index = 0; index < maxPieces; index++)
@@ -137,8 +138,17 @@ public sealed partial class DownloadEngine
                 while (!group.IsCancellationRequested)
                 {
                     (MediaPieces Track, MediaPiece Piece) item;
-                    lock (gate) { if (!remaining.TryDequeue(out item)) break; }
-                    await DownloadMediaPieceAsync(job, item.Piece, group.Token);
+                    lock (gate)
+                    {
+                        if (!remaining.TryDequeue(out item)) break;
+                        item.Track.SetPart(item.Piece, "İndiriliyor");
+                    }
+                    try { await DownloadMediaPieceAsync(job, item.Piece, group.Token); }
+                    catch
+                    {
+                        lock (gate) item.Track.SetPart(item.Piece, "Bekliyor");
+                        throw;
+                    }
                     lock (gate)
                     {
                         item.Track.Record(item.Piece, new FileInfo(item.Piece.Path).Length);
@@ -263,14 +273,21 @@ public sealed partial class DownloadEngine
         token.ThrowIfCancellationRequested();
         var diagnostic = await error;
         if (process.ExitCode != 0 || diagnostic.Length > 0)
-            throw new IOException("Akış seçilen biçime birleştirilemedi. Yayın parçaları sonraki deneme için saklandı.");
+        {
+            string? reason = MediaToolFailure.Classify(diagnostic);
+            string message = "Akış seçilen biçime birleştirilemedi.";
+            if (reason is not null) message += " " + reason;
+            throw new MediaToolFailure(message + " Yayın parçaları sonraki deneme için saklandı.", "FFmpeg", process.ExitCode, reason);
+        }
     }
 
-    private sealed record MediaPiece(StreamPiece Piece, string Path);
+    private sealed record MediaPiece(int Index, StreamPiece Piece, string Path);
     private sealed class MediaPieces(StreamTrack track, MediaPiece[] pieces)
     {
         public StreamTrack Track { get; } = track;
         public MediaPiece[] Pieces { get; } = pieces;
+        public DownloadPart[] MapParts { get; } = pieces.Select(piece =>
+            new DownloadPart(piece.Index, piece.Index, 0, "Bekliyor")).ToArray();
         public int Count { get; } = pieces.Count(entry => !entry.Piece.Initialization);
         private readonly double totalSeconds = pieces.Sum(entry => entry.Piece.Seconds);
         private readonly long? knownBytes = pieces.All(entry => entry.Piece.Length is > 0)
@@ -280,8 +297,12 @@ public sealed partial class DownloadEngine
         private double completedSeconds;
         public long Bytes { get; private set; }
 
+        public void SetPart(MediaPiece entry, string status) =>
+            MapParts[entry.Index] = MapParts[entry.Index] with { Status = status };
+
         public void Record(MediaPiece entry, long bytes)
         {
+            SetPart(entry, "Hazır");
             Bytes += bytes;
             if (entry.Piece.Initialization) return;
             finished++;

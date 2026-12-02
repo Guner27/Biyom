@@ -231,8 +231,17 @@ await Verify("429 Retry-After ve otomatik yeniden deneme", async () =>
     EqualFile(j, server.Data);
     var hits = server.Hits.Where(h => h.Path == "/busy").ToArray();
     Check(hits.Length == 2 && hits[1].Time - hits[0].Time >= TimeSpan.FromMilliseconds(900), "Retry-After uygulanmadı.");
+    Check(!File.Exists(Path.Combine(root, "diagnostics", "download-errors.log")), "Otomatik düzelen 429 günlük dosyası oluşturdu.");
+});
+await Verify("Son hata gerekçesi yazılır, özel adres ve araç çıktısı saklanmaz", () =>
+{
+    var j = Job("busy?token=private-value");
+    var reason = MediaToolFailure.Classify("https://private.test/secret.m3u8 Invalid data found when processing input");
+    DownloadStorage.Log(j, new MediaToolFailure("özel-dosya.mp4", "FFmpeg", 1, reason), "media");
     string log = File.ReadAllText(Path.Combine(root, "diagnostics", "download-errors.log"));
-    Check(log.Contains("http=429") && !log.Contains("private-value") && !log.Contains(server.Url), "Günlükte güvenli hata ayrıntısı yok.");
+    Check(log.Contains("FFmpeg çıkış kodu 1") && log.Contains("geçersiz veya bozuk") &&
+        !log.Contains("private-value") && !log.Contains("private.test") && !log.Contains("özel-dosya"), "Araç hata kaydı yanlış.");
+    return Task.CompletedTask;
 });
 await Verify("İlk bağlantı kopunca otomatik Range ile devam", async () =>
 {

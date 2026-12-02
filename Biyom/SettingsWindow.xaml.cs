@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Animation;
 
 namespace Biyom;
 
@@ -13,6 +14,19 @@ public partial class SettingsWindow : Window
     private bool working;
     private readonly CancellationTokenSource updateLifetime = new();
     private Uri? downloadUpdate;
+
+    internal void HighlightAttention()
+    {
+        var pulse = new DoubleAnimationUsingKeyFrames();
+        pulse.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        pulse.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(550))));
+        TimeSpan end = TimeSpan.FromMilliseconds(950);
+        pulse.KeyFrames.Add(SystemParameters.ClientAreaAnimation
+            ? new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(end))
+            : new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(end)));
+        pulse.FillBehavior = FillBehavior.Stop;
+        AttentionGlow.BeginAnimation(OpacityProperty, pulse);
+    }
 
     internal SettingsWindow(DownloadPreferences preferences, string root, Action save, Action tray, Func<string, bool, Task<string>> maintain)
     {

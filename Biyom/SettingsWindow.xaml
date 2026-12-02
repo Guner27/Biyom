@@ -74,7 +74,7 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
- <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+ <Border Background="{DynamicResource Canvas}">
   <Grid>
    <Grid.RowDefinitions>
     <RowDefinition Height="66"/>
@@ -87,7 +87,7 @@
       shell:WindowChrome.IsHitTestVisibleInChrome="True" Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="15"
       VerticalAlignment="Center" Click="Close_Click" AutomationProperties.Name="{local:Translate 'Ayarlar penceresini kapat'}"/>
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <Image Source="Assets/biyom.png" Width="36" Height="36" Margin="0,0,11,0"/>
+      <Image Source="{StaticResource HeaderLogo}" RenderOptions.BitmapScalingMode="HighQuality" Width="36" Height="36" Margin="0,0,11,0"/>
       <TextBlock Text="{local:Translate 'Ayarlar'}" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource HeaderInk}" VerticalAlignment="Center"/>
      </StackPanel>
     </DockPanel>
@@ -217,8 +217,18 @@
     </TabItem>
    </TabControl>
    <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="22,11">
-    <Button Content="{local:Translate 'Kapat'}" AutomationProperties.Name="{local:Translate 'Ayarları kapat'}" IsCancel="True"
+    <Button Content="{local:Translate 'Kapat'}" AutomationProperties.Name="{local:Translate 'Ayarları kapat'}" IsCancel="True" Click="Close_Click"
      Style="{StaticResource PrimaryButton}" MinWidth="97" MinHeight="36" HorizontalAlignment="Right" Margin="0"/>
+   </Border>
+   <Border x:Name="WindowOutline" Grid.RowSpan="3" Style="{StaticResource WindowOutlineStyle}"/>
+   <Border x:Name="AttentionGlow" Grid.RowSpan="3" IsHitTestVisible="False" Opacity="0" Margin="1" BorderThickness="2" BorderBrush="#E1A2FB">
+    <Border.Style><Style TargetType="Border">
+     <Setter Property="CornerRadius" Value="{StaticResource TransferWindowRadius}"/>
+     <Style.Triggers><DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+      <Setter Property="CornerRadius" Value="0"/>
+     </DataTrigger></Style.Triggers>
+    </Style></Border.Style>
+    <Border.Effect><DropShadowEffect Color="#D05DFA" BlurRadius="15" ShadowDepth="0" Opacity="0.85"/></Border.Effect>
    </Border>
   </Grid>
  </Border>

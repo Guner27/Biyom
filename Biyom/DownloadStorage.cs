@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.ComponentModel;
+using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -151,7 +152,7 @@ internal static class DownloadStorage
         }
     }
 
-    internal static void Log(DownloadJob? job, Exception error, string stage, int attempt = 0)
+    internal static void Log(DownloadJob? job, Exception error, string stage)
     {
         try
         {
@@ -163,12 +164,59 @@ internal static class DownloadStorage
                 string path = Path.Combine(folder, "download-errors.log");
                 if (File.Exists(path) && new FileInfo(path).Length >= 512 * 1024)
                     File.Move(path, path + ".previous", overwrite: true);
-                // Never record URLs, paths, headers, process output, or exception messages.
+                // Log safe descriptions rather than source URLs, paths, or raw tool output.
                 var status = ((error as HttpRequestException) ?? error.InnerException as HttpRequestException)?.StatusCode;
-                File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {stage} job={job?.Id:N} attempt={attempt} error={error.GetType().Name} http={(int?)status}{Environment.NewLine}");
+                var detail = error switch
+                {
+                    MediaToolFailure tool => tool.Diagnostic,
+                    _ when status.HasValue => $"Sunucu HTTP {(int)status.Value} yanıtı verdi.",
+                    FileNotFoundException => "Beklenen dosya bulunamadı.",
+                    DirectoryNotFoundException => "Beklenen klasör bulunamadı.",
+                    UnauthorizedAccessException => "Dosya veya klasöre erişim reddedildi.",
+                    Win32Exception windows => $"Windows hata kodu {windows.NativeErrorCode}.",
+                    OperationCanceledException => "İşlem zaman aşımına uğradı.",
+                    InvalidDataException => "Kaynak içeriği doğrulanamadı.",
+                    HttpRequestException => "HTTP isteği tamamlanamadı.",
+                    IOException => "Dosya veya veri aktarım işlemi tamamlanamadı.",
+                    _ => "İşlem tamamlanamadı."
+                };
+                File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {stage} job={job?.Id:N} error={error.GetType().Name} http={(int?)status} hresult=0x{error.HResult:X8} mesaj={detail}{Environment.NewLine}");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+internal sealed class MediaToolFailure(string message, string tool, int exitCode, string? reason) : IOException(message)
+{
+    internal string Diagnostic => $"{tool} çıkış kodu {exitCode}. {reason ?? "Ayrıntı sınıflandırılamadı."}";
+
+    private static readonly (string Marker, string Reason)[] Reasons =
+    [
+        ("Could not find tag for codec", "Seçilen dosya biçimi kullanılan codec’i desteklemiyor."),
+        ("codec not currently supported in container", "Seçilen dosya biçimi kullanılan codec’i desteklemiyor."),
+        ("non-monoton", "Medya zaman damgaları sıralı değil."),
+        ("invalid dts", "Medya zaman damgaları geçersiz."),
+        ("No space left on device", "Yeterli disk alanı yok."),
+        ("Permission denied", "Giriş veya çıkış dosyasına erişim reddedildi."),
+        ("matches no streams", "Beklenen ses veya görüntü akışı yok."),
+        ("Could not find codec parameters", "Akışın codec bilgileri okunamadı."),
+        ("Error when loading first segment", "Yayının ilk parçası okunamadı."),
+        ("Invalid data found when processing input", "Medya parçası geçersiz veya bozuk."),
+        ("Packet corrupt", "Medya parçasında bozuk paket bulundu."),
+        ("No such file or directory", "Gerekli medya dosyası bulunamadı."),
+        ("Error opening input", "Giriş akışı açılamadı."),
+        ("Error writing trailer", "Çıktı dosyasının sonu yazılamadı."),
+        ("could not write header", "Çıktı dosyasının başlığı yazılamadı."),
+        ("HTTP Error 403", "Medya sunucusu HTTP 403 döndürdü."),
+        ("unavailable fragments", "Yayının gereken parçalarından biri alınamadı.")
+    ];
+
+    internal static string? Classify(string diagnostic)
+    {
+        foreach (var (marker, reason) in Reasons)
+            if (diagnostic.Contains(marker, StringComparison.OrdinalIgnoreCase)) return reason;
+        return null;
     }
 }
 

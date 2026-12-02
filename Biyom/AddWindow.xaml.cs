@@ -198,8 +198,7 @@ public partial class AddWindow : Window
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Closed += (_, _) => completion.TrySetResult(confirmed);
-        Show();
-        Activate();
+        MainWindow.ShowOnTopOnce(this);
         return completion.Task;
     }
 

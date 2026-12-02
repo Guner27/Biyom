@@ -37,6 +37,7 @@ public partial class MainWindow : Window
         Localization.Use(preferences.Language);
         ((App)Application.Current).SetTheme(preferences.Theme);
         InitializeComponent();
+        GuardSettingsInput(this);
         AppVersion.Text = WindowsUpdates.InstalledText;
         marqueeTimer.Tick += (_, _) => ScrollMarquee();
         var icons = (FileIconConverter)FindResource("FileIcon");
@@ -142,6 +143,7 @@ public partial class MainWindow : Window
 
     private async Task<BridgeReply> ShowAddDialogAsync(BrowserRequest? request, CancellationToken token)
     {
+        if (!await WaitForSettingsAsync(token)) return new(false, "Aktarım iptal edildi.");
         if (downloadDialog is not null || bulkDialogOpen)
         {
             downloadDialog?.Activate();
@@ -159,6 +161,7 @@ public partial class MainWindow : Window
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
                 requiredExtension: youtube || stream ? "." + request!.Container : "", formatDescription: format);
             downloadDialog = dialog;
+            GuardSettingsInput(dialog);
             using var registration = token.Register(() => Dispatcher.BeginInvoke(() =>
             {
                 if (dialog.IsVisible) dialog.Close();
@@ -218,7 +221,11 @@ public partial class MainWindow : Window
         }
         var existing = jobs.FirstOrDefault(job => job.BrowserRequestId == request.RequestId);
         if (existing != null) return new(true, "İstek daha önce alındı.", existing.Id.ToString());
-        if (request.Action == "offer-batch") return ShowBulkDialog(request.Links!, request.SourcePage, request.RequestId, token);
+        if (request.Action == "offer-batch")
+        {
+            if (!await WaitForSettingsAsync(token)) return new(false, "Toplu ekleme iptal edildi.");
+            return ShowBulkDialog(request.Links!, request.SourcePage, request.RequestId, token);
+        }
         return await ShowAddDialogAsync(request, token);
     }
 
@@ -283,10 +290,14 @@ public partial class MainWindow : Window
             else if (j.UsesMediaTool) await YoutubeDownload.RunAsync(j, cts.Token, SaveState);
             else await engine.RunAsync(j, cts.Token, SaveState);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             j.Status = cts.IsCancellationRequested ? "Duraklatıldı" : "Hata";
-            if (!cts.IsCancellationRequested) j.Error = T("Sunucu 45 saniye boyunca yanıt vermedi. Devam Et ile yeniden deneyin.");
+            if (!cts.IsCancellationRequested)
+            {
+                j.Error = T("Sunucu 45 saniye boyunca yanıt vermedi. Devam Et ile yeniden deneyin.");
+                DownloadStorage.Log(j, ex, "timeout");
+            }
         }
         catch (Exception ex)
         {
@@ -367,7 +378,11 @@ public partial class MainWindow : Window
                 job.Status = "İptal ediliyor";
                 cts.Cancel();
             }
-            else Discard(job);
+            else
+            {
+                Discard(job);
+                if (job.Status == "İptal edildi") CloseProgress(job);
+            }
             job.Refresh();
         }
         SaveState();
@@ -381,6 +396,8 @@ public partial class MainWindow : Window
             if (j.UsesMediaTool) DownloadStorage.RemoveYoutubeParts(j);
             else DownloadStorage.RemoveParts(j);
             j.Parts = [];
+            j.MediaTracks = [];
+            j.MediaPartLanes = [];
             j.Received = 0;
             j.Status = "İptal edildi";
             j.ETag = null;

@@ -97,6 +97,7 @@
   </Style>
  </Window.Resources>
  <Border Background="{DynamicResource Canvas}">
+ <Grid>
  <DockPanel>
   <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderFill}" Padding="21,11,14,11">
    <DockPanel>
@@ -130,7 +131,7 @@
      <Button Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" Click="CloseMain_Click" Style="{StaticResource DashboardCaption}" AutomationProperties.Name="{local:Translate 'Biyom penceresini kapat'}"/>
     </StackPanel>
     <StackPanel Orientation="Horizontal">
-     <Image Source="Assets/biyom.png" Width="39" Height="39" Margin="0,0,10,0"/>
+     <Image Source="{StaticResource HeaderLogo}" RenderOptions.BitmapScalingMode="HighQuality" Width="39" Height="39" Margin="0,0,10,0"/>
      <StackPanel VerticalAlignment="Center">
       <TextBlock Text="Biyom" FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource HeaderInk}"/>
       <TextBlock Text="{local:Translate 'Benim İndirme Yöneticim'}" FontSize="11" Foreground="{DynamicResource HeaderMuted}"/>
@@ -379,5 +380,7 @@
    </Grid>
   </Grid>
  </DockPanel>
+ <Border x:Name="WindowOutline" Style="{StaticResource WindowOutlineStyle}"/>
+ </Grid>
  </Border>
 </Window>

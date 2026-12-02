@@ -9,30 +9,39 @@ namespace Biyom;
 
 internal static class DownloadFileActions
 {
-    internal static void Open(Window owner, string path, bool chooseApplication) => Run(owner, () =>
+    internal static bool Open(Window owner, string path, bool chooseApplication, DownloadJob? job = null) =>
+        Run(owner, job, chooseApplication ? "open-with" : "open-file", () =>
     {
         if (!File.Exists(path)) throw new FileNotFoundException("Kaydedilen dosya bu konumda bulunamadı.");
         if (!chooseApplication)
         {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            return;
+            using var launched = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return true;
         }
         var info = new OpenAsInfo { File = path, Flags = 4 }; // OAIF_EXEC
         int result = SHOpenWithDialog(new WindowInteropHelper(owner).Handle, ref info);
-        if (result != unchecked((int)0x800704C7)) Marshal.ThrowExceptionForHR(result);
+        if (result is unchecked((int)0x800704C7) or unchecked((int)0x80004004)) return false;
+        Marshal.ThrowExceptionForHR(result);
+        return result == 0;
     });
 
-    internal static void OpenFolder(Window owner, string folder) => Run(owner, () =>
+    internal static bool OpenFolder(Window owner, string folder, DownloadJob? job = null) => Run(owner, job, "open-folder", () =>
     {
         if (!Directory.Exists(folder)) throw new DirectoryNotFoundException("Kayıt klasörü bulunamadı.");
-        Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        using var launched = Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        return true;
     });
 
-    private static void Run(Window owner, Action action)
+    private static bool Run(Window owner, DownloadJob? job, string stage, Func<bool> action)
     {
-        try { action(); }
+        try { return action(); }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return false; }
         catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException or ExternalException)
-        { MessageBox.Show(owner, ex.Message, "Dosya açılamadı"); }
+        {
+            DownloadStorage.Log(job, ex, stage);
+            MessageBox.Show(owner, ex.Message, "Dosya açılamadı");
+            return false;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

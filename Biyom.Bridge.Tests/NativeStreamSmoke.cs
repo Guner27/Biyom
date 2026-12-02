@@ -36,6 +36,8 @@ internal static class NativeStreamSmoke
         await File.WriteAllTextAsync(Path.Combine(source, "ts/master.m3u8"),
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,FRAME-RATE=25,CODECS=\"avc1.64001f,mp4a.40.2\"\nchild.m3u8\n", token);
         string child = await File.ReadAllTextAsync(Path.Combine(source, "ts/child.m3u8"), token);
+        await File.WriteAllTextAsync(Path.Combine(source, "ts/invalid.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ninvalid.ts\n#EXT-X-ENDLIST\n", token);
+        await File.WriteAllBytesAsync(Path.Combine(source, "ts/invalid.ts"), new byte[512], token);
         await File.WriteAllTextAsync(Path.Combine(source, "ts/missing.m3u8"), child.Replace("part2.ts", "not-found.ts"), token);
         await File.WriteAllTextAsync(Path.Combine(source, "ts/no-sample.m3u8"), child.Replace("part0.ts", "not-found.ts"), token);
         await File.WriteAllTextAsync(Path.Combine(source, "ts/locked.m3u8"),
@@ -58,13 +60,18 @@ internal static class NativeStreamSmoke
             var downloading = engine.RunStreamAsync(ts, tools, pause.Token, () => { });
             while (server.Count("/ts/part1.ts") == 0 && !downloading.IsCompleted) await Task.Delay(10, token);
             Check(!downloading.IsCompleted, "Duraklatmadan önce beklenen parçaya ulaşılamadı.");
+            var map = ts.MediaPartLanes.Single().Parts;
+            Check(map[0].Status == "Hazır" && map[1].Status == "İndiriliyor" && map[2].Status == "Bekliyor",
+                "Parça haritası hazır, etkin ve bekleyen parçaları ayırmadı.");
             await pause.CancelAsync();
             await ExpectAsync<OperationCanceledException>(() => downloading);
         }
         Check(ts.Status != "Tamamlandı" && !File.Exists(Path.Combine(downloads, "ts.mp4")), "Duraklatılan çıktı yayımlandı.");
+        Check(ts.MediaPartLanes.Single().Parts[1].Status == "Bekliyor", "Duraklatılmış parça etkin kaldı.");
         Check(ts.Percent <= 99.9, "Duraklatılan çıktı tamamlanmış görünüyor.");
         await engine.RunStreamAsync(ts, tools, token, () => { });
         Check(server.Count("/ts/part0.ts") == 1 && server.Count("/ts/part1.ts") == 2, "Duraklatılan TS ilk parçayı yeniden istedi.");
+        Check(ts.MediaPartLanes.Single().Parts.All(part => part.Status == "Hazır"), "Devam edildikten sonra harita tamamlanmadı.");
         await VerifyOutputAsync(ts);
         Console.WriteLine("PASS HLS MPEG-TS → MP4, duraklatma ve tamamlanan parçayı yeniden istemeden devam");
 
@@ -87,6 +94,8 @@ internal static class NativeStreamSmoke
             if (dash.IsProcessing && !dash.IsProgressIndeterminate) muxProgress.Add(dash.Percent);
         };
         await engine.RunStreamAsync(dash, tools, token, () => { });
+        Check(dash.MediaPartLanes.Select(lane => lane.Label).SequenceEqual(new[] { "Görüntü", "Ses" }) &&
+            dash.MediaPartLanes.All(lane => lane.Parts.All(part => part.Status == "Hazır")), "DASH parça satırları veya durumları yanlış.");
         Check(muxProgress.Count > 1 && muxProgress[0] == 0 && muxProgress.Max() is > 0 and < 100,
             "FFmpeg birleştirme ilerlemesini tamamlanmadan bildirmedi.");
         Check(muxProgress.SequenceEqual(muxProgress.Order()), "Birleştirme ilerlemesi geriye gitti.");
@@ -101,6 +110,18 @@ internal static class NativeStreamSmoke
         await engine.RunStreamAsync(dashList, tools, token, () => { });
         await VerifyOutputAsync(dashList);
         Console.WriteLine("PASS DASH SegmentList ve MKV çıkışı. Manifestte eksik çözünürlük TS, fMP4 ve DASH örneklerinden doğrulandı");
+
+        var invalid = await InspectJob("ts/invalid.m3u8", StreamManifest.Hls, "invalid.mp4");
+        bool remuxFailed = false;
+        try { await engine.RunStreamAsync(invalid, tools, token, () => { }); }
+        catch (MediaToolFailure ex)
+        {
+            remuxFailed = true;
+            Check(ex.Diagnostic.Contains("FFmpeg çıkış kodu") && ex.Diagnostic.Contains("parça", StringComparison.OrdinalIgnoreCase),
+                "Bozuk akış için güvenli birleştirme ayrıntısı üretilmedi.");
+        }
+        Check(remuxFailed && !File.Exists(Path.Combine(downloads, "invalid.mp4")), "Bozuk akış yayımlandı.");
+        Console.WriteLine("PASS Bozuk TS parçasında FFmpeg hata nedeni ve çıkış kodu üretildi");
 
         var missing = await InspectJob("ts/missing.m3u8", StreamManifest.Hls, "missing.mp4");
         await ExpectAsync<HttpRequestException>(() => engine.RunStreamAsync(missing, tools, token, () => { }));

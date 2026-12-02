@@ -15,6 +15,12 @@ public partial class MainWindow
 
     private void ShowProgress(DownloadJob job, bool activate)
     {
+        if (settingsWindow is { IsVisible: true })
+        {
+            if (activate) QueueSettingsAttention();
+            pendingProgress.Add(job);
+            return;
+        }
         if (job.Status == "Tamamlandı")
         {
             ShowCompleted(job);
@@ -25,6 +31,7 @@ public partial class MainWindow
             window = new ProgressWindow(job, () => active.ContainsKey(job.Id), () => ResumeJobs([job]),
                 () => PauseJobs([job]), () => CancelJobs([job]), preferences.ShowDownloadCompletion, SetCompletionPreference);
             progressWindows[job.Id] = window;
+            GuardSettingsInput(window);
             window.Closed += (_, _) => progressWindows.Remove(job.Id);
             ShowOnTopOnce(window);
         }
@@ -38,15 +45,25 @@ public partial class MainWindow
         SavePreferences();
     }
 
+    private void CloseProgress(DownloadJob job)
+    {
+        if (progressWindows.TryGetValue(job.Id, out var progress)) progress.Close();
+    }
+
     private void CompleteProgress(DownloadJob job)
     {
-        if (job.Status != "Tamamlandı") return;
-        if (progressWindows.TryGetValue(job.Id, out var progress)) progress.Close();
-        if (!closing && preferences.ShowDownloadCompletion) ShowCompleted(job);
+        if (job.Status is not ("Tamamlandı" or "İptal edildi")) return;
+        CloseProgress(job);
+        if (job.Status == "Tamamlandı" && !closing && preferences.ShowDownloadCompletion) ShowCompleted(job);
     }
 
     private void ShowCompleted(DownloadJob job)
     {
+        if (settingsWindow is { IsVisible: true })
+        {
+            pendingCompletions.Add(job);
+            return;
+        }
         if (completedWindows.TryGetValue(job.Id, out var existing))
         {
             existing.WindowState = WindowState.Normal;
@@ -55,11 +72,12 @@ public partial class MainWindow
         }
         var window = new CompletedWindow(job);
         completedWindows[job.Id] = window;
+        GuardSettingsInput(window);
         window.Closed += (_, _) => completedWindows.Remove(job.Id);
         ShowOnTopOnce(window);
     }
 
-    private static void ShowOnTopOnce(Window window)
+    internal static void ShowOnTopOnce(Window window)
     {
         window.Topmost = true;
         window.Show();

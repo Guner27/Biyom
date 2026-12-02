@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     private void BringToFront()
     {
+        if (settingsWindow is { IsVisible: true }) { QueueSettingsAttention(); return; }
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
         Activate();

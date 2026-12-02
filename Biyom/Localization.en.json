@@ -1,4 +1,6 @@
 {
+  "Parça haritası": "Part map",
+  "Parça {0:N0} · {1}": "Part {0:N0} · {1}",
   "0 dosya": "0 files",
   "{0} dosya": "{0} files",
   "Tekrar dene": "Try again",
@@ -136,7 +138,7 @@
   "Toplam hız sınırı (KiB/sn, 0 sınırsız)": "Total speed limit (KiB/s, 0 unlimited)",
   "Toplam ilerleme": "Overall progress",
   "Tahmini": "Estimated",
-  "İndirme motoru": "Download engine",
+  "İndirme Sağlayıcısı": "Download provider",
   "Toplu dosya ekle": "Add multiple files",
   "Toplu Ekle": "Add in Bulk",
   "Tüm indirmeler": "All downloads",

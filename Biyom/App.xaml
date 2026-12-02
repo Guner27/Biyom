@@ -5,11 +5,25 @@
   <ResourceDictionary.MergedDictionaries>
    <ResourceDictionary Source="Themes/Light.xaml"/>
   </ResourceDictionary.MergedDictionaries>
+  <BitmapImage x:Key="HeaderLogo" UriSource="Assets/biyom-transparent.png" DecodePixelWidth="160"/>
+  <BitmapImage x:Key="TransferHeaderLogo" UriSource="Assets/biyom.png" DecodePixelWidth="96"/>
   <local:FileIconConverter x:Key="FileIcon"/>
   <local:TranslateConverter x:Key="TranslateText"/>
   <CornerRadius x:Key="TransferWindowRadius">22</CornerRadius>
   <!-- WindowChrome passes this value to GDI as the diameter of the corner ellipse. -->
   <CornerRadius x:Key="WindowChromeCornerDiameter">44</CornerRadius>
+  <Style x:Key="WindowOutlineStyle" TargetType="Border">
+   <Setter Property="IsHitTestVisible" Value="False"/>
+   <Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Margin" Value="1"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource WindowOutlineBrush}"/>
+   <Setter Property="CornerRadius" Value="{StaticResource TransferWindowRadius}"/>
+   <Style.Triggers><DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+    <Setter Property="CornerRadius" Value="0"/>
+    <Setter Property="Margin" Value="0"/>
+   </DataTrigger></Style.Triggers>
+  </Style>
   <LinearGradientBrush x:Key="TransferFill" StartPoint="0,0" EndPoint="1,0">
    <GradientStop Color="#EB7846" Offset="0"/><GradientStop Color="#C44688" Offset=".52"/><GradientStop Color="#7948C4" Offset="1"/>
   </LinearGradientBrush>

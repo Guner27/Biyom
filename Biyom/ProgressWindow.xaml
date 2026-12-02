@@ -12,7 +12,7 @@
      <Button Content="×" Click="Close_Click" Style="{StaticResource TransferCaptionButton}" AutomationProperties.Name="{local:Translate 'Pencereyi kapat'}"/>
     </StackPanel>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-     <Image Source="Assets/biyom.png" Width="31" Height="31" Margin="0,0,9,0"/>
+     <Image Source="{StaticResource TransferHeaderLogo}" RenderOptions.BitmapScalingMode="HighQuality" Width="31" Height="31" Margin="0,0,9,0"/>
      <TextBlock Text="{Binding DisplayStatus, Converter={StaticResource TranslateText}}" AutomationProperties.AutomationId="TransferStage" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </StackPanel>
    </DockPanel>
@@ -52,7 +52,7 @@
     <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
      <DataTrigger Binding="{Binding TransferEngine}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
     </Style.Triggers></Style></StackPanel.Style>
-    <TextBlock Text="{local:Translate 'İndirme motoru'}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,6,0"/>
+    <TextBlock Text="{local:Translate 'İndirme Sağlayıcısı'}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,6,0"/>
     <TextBlock Text="{Binding TransferEngine}" AutomationProperties.AutomationId="TransferEngine" FontSize="11" FontWeight="SemiBold"/>
    </StackPanel>
    <TextBlock Text="{Binding Error, Converter={StaticResource TranslateText}}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
@@ -103,6 +103,20 @@
       </DataGrid.Columns>
      </DataGrid>
     </Border>
+    <StackPanel x:Name="PartMapPanel" Margin="0,10,0,0" Visibility="Collapsed" AutomationProperties.AutomationId="TransferPartMap">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+       <Border Width="8" Height="8" CornerRadius="2" Background="{DynamicResource PartMapReady}" Margin="0,0,4,0"/>
+       <TextBlock Text="{local:Translate Tamamlandı}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
+       <Border Width="8" Height="8" CornerRadius="2" Background="{DynamicResource PartMapActive}" Margin="0,0,4,0"/>
+       <TextBlock Text="{local:Translate İndiriliyor}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
+       <Border Width="8" Height="8" CornerRadius="2" Background="{DynamicResource PartMapPending}" Margin="0,0,4,0"/>
+       <TextBlock Text="{local:Translate Bekliyor}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+      </StackPanel>
+      <TextBlock Text="{local:Translate 'Parça haritası'}" FontWeight="SemiBold" FontSize="12"/>
+     </DockPanel>
+     <StackPanel x:Name="PartMapLanes"/>
+    </StackPanel>
    </StackPanel>
    <CheckBox x:Name="ShowCompletionBox" AutomationProperties.AutomationId="ShowDownloadCompletion" Content="{local:Translate 'İndirme tamamlandı iletişim kutusunu göster'}"
     VerticalContentAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,15,0,0"/>

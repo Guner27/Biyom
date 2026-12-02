@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 
@@ -52,7 +53,39 @@ public partial class ProgressWindow : Window
         CancelButton.IsEnabled = job.Status is not ("Tamamlandı" or "İptal edildi" or "İptal ediliyor");
         if (job.UsesMediaTool) UpdateMediaRows();
         else UpdateHttpRows();
+        if (Details.Visibility == Visibility.Visible) UpdatePartMap(running);
         lastStatus = job.Status;
+    }
+
+    private void UpdatePartMap(bool running)
+    {
+        TransferPartLane[] lanes = job.UsesMediaTool ? job.MediaPartLanes :
+            job.Parts.Length > 0 ? [new("", job.Parts)] : [];
+        PartMapPanel.Visibility = lanes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (PartMapLanes.Children.Count != lanes.Length)
+        {
+            PartMapLanes.Children.Clear();
+            foreach (var lane in lanes)
+            {
+                var row = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
+                var title = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 0, 3) };
+                title.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                row.Children.Add(title);
+                row.Children.Add(new PartMapBar());
+                PartMapLanes.Children.Add(row);
+            }
+        }
+        bool transferring = running && job.Status == "İndiriliyor" && !job.IsProcessing;
+        for (int index = 0; index < lanes.Length; index++)
+        {
+            var row = (StackPanel)PartMapLanes.Children[index];
+            var title = (TextBlock)row.Children[0];
+            var bar = (PartMapBar)row.Children[1];
+            title.Visibility = lanes[index].Label.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            title.Text = T(lanes[index].Label);
+            AutomationProperties.SetName(bar, title.Text.Length > 0 ? title.Text : T("Parça haritası"));
+            bar.Update(lanes[index].Parts, transferring);
+        }
     }
 
     private void UpdateHttpRows()
@@ -106,12 +139,13 @@ public partial class ProgressWindow : Window
         bool show = Details.Visibility != Visibility.Visible;
         Details.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Content = show ? T("Ayrıntıları Gizle") : T("Ayrıntıları Göster");
+        if (show) UpdatePartMap(isActive());
     }
 
     private void ShowCompletion_Changed(object sender, RoutedEventArgs e) => showCompletionChanged(ShowCompletionBox.IsChecked == true);
     private void Pause_Click(object sender, RoutedEventArgs e) { pause(); Update(); }
     private void Resume_Click(object sender, RoutedEventArgs e) { resume(); Update(); }
-    private void Cancel_Click(object sender, RoutedEventArgs e) { cancel(); Update(); }
+    private void Cancel_Click(object sender, RoutedEventArgs e) { cancel(); if (IsVisible) Update(); }
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

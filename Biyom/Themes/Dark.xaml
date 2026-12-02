@@ -29,9 +29,17 @@
  <SolidColorBrush x:Key="HeaderBorder" Color="#48E0BDF9"/>
  <SolidColorBrush x:Key="GlassBorder" Color="#634B78"/>
  <SolidColorBrush x:Key="ScrollThumb" Color="#6E587D"/>
+ <SolidColorBrush x:Key="PartMapReady" Color="#70B396"/>
+ <SolidColorBrush x:Key="PartMapActive" Color="#79A6D3"/>
+ <SolidColorBrush x:Key="PartMapPending" Color="#43354C"/>
  <SolidColorBrush x:Key="SunInk" Color="#FFCB89"/>
  <SolidColorBrush x:Key="MoonInk" Color="#CDB3FF"/>
  <SolidColorBrush x:Key="MonitorInk" Color="#B3C8F4"/>
+ <LinearGradientBrush x:Key="WindowOutlineBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,78">
+  <GradientStop Color="#53435E" Offset="0"/>
+  <GradientStop Color="#53435E" Offset=".76"/>
+  <GradientStop Color="#45384E" Offset="1"/>
+ </LinearGradientBrush>
  <LinearGradientBrush x:Key="HeaderFill" StartPoint="0,0" EndPoint="1,1">
   <GradientStop Color="#21182A" Offset="0"/>
   <GradientStop Color="#30233F" Offset=".58"/>

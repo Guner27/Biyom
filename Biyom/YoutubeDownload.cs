@@ -31,6 +31,7 @@ public static class YoutubeDownload
         job.Received = 0;
         job.Total = null;
         job.MediaTracks = [];
+        job.MediaPartLanes = [];
         job.StopSpeedMeasurement();
         SetStage("Kaynak bilgisi alınıyor");
         (long? sourceBytes, long? mp3Bytes) estimate;
@@ -74,6 +75,7 @@ public static class YoutubeDownload
         string? result = null;
         IOException? spaceError = null;
         bool incomplete = false;
+        string? toolReason = null;
         var lastSpaceCheck = Stopwatch.StartNew();
         var tracks = new Dictionary<string, MediaTrackProgress>();
         await Task.WhenAll(ReadOutputAsync(process.StandardOutput, reportsFinalPath: true),
@@ -88,7 +90,8 @@ public static class YoutubeDownload
             throw new IOException("Yayının bir parçası alınamadı. Devam Et ile yeniden deneyin.");
         }
         if (process.ExitCode != 0)
-            throw new IOException(F("Medya indirmesi tamamlanamadı (araç çıkış kodu: {0}).", process.ExitCode));
+            throw new MediaToolFailure(F("Medya indirmesi tamamlanamadı (araç çıkış kodu: {0}).", process.ExitCode),
+                "yt-dlp", process.ExitCode, toolReason);
         if (result is null || !result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase) || !File.Exists(result) || new FileInfo(result).Length == 0 ||
                 !string.Equals(Path.GetExtension(result), "." + job.Container, StringComparison.OrdinalIgnoreCase))
@@ -142,6 +145,7 @@ public static class YoutubeDownload
         {
             while (await reader.ReadLineAsync() is { } line)
             {
+                if (!reportsFinalPath) toolReason ??= MediaToolFailure.Classify(line);
                 if (MissingFragment(line))
                     incomplete = true;
                 else if (line.StartsWith("BIYOM-PROGRESS:", StringComparison.Ordinal))
