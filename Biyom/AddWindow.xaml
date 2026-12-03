@@ -36,6 +36,14 @@
     <Label Content="{local:Translate 'Bağlantı (URL)'}" Target="{Binding ElementName=UrlBox}" Style="{StaticResource FieldLabel}"/>
     <TextBox x:Name="UrlBox" TextChanged="Url_Changed" MinHeight="41"/>
    </StackPanel>
+   <CheckBox x:Name="HlsRecordingToggle" Visibility="Collapsed" Margin="0,0,0,10"
+    Content="{local:Translate 'Canlı HLS yayını olarak kaydet'}" Checked="HlsRecording_Changed" Unchecked="HlsRecording_Changed"/>
+   <StackPanel x:Name="LiveOptions" Visibility="Collapsed" Margin="0,0,0,11">
+    <Label Content="{local:Translate 'Kayıt süresi (saniye)'}" Target="{Binding ElementName=RecordingSecondsBox}" Style="{StaticResource FieldLabel}"/>
+    <TextBox x:Name="RecordingSecondsBox" HorizontalAlignment="Left" Width="112" MinHeight="39" MaxLength="4"/>
+    <TextBlock Text="{local:Translate 'Yayın, belirlediğiniz süre boyunca MKV olarak kaydedilir. Yeniden deneme yayının o anından başlar.'}"
+     Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+   </StackPanel>
    <TextBlock x:Name="SessionHint" Visibility="Collapsed" Foreground="{DynamicResource Muted}" Margin="0,0,0,9" TextWrapping="Wrap"
     Text="{local:Translate 'Bu indirme tarayıcı oturumunu yalnızca aynı site için kullanır.'}"/>
    <StackPanel x:Name="SaveOptions">

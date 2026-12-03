@@ -17,6 +17,8 @@ public static partial class StreamManifest
 {
     public const string Hls = "application/vnd.apple.mpegurl";
     public const string Dash = "application/dash+xml";
+    public const string ProtectedStream = "Yayın şifreli veya DRM korumalı. Biyom bu yayını yerel olarak indiremez.";
+    public const string LiveStream = "Bu kaynak canlı yayın içeriyor. Sonlu video indirmesi bu kaynak için kullanılamaz.";
     private const int PieceLimit = 40_000;
     private const int ManifestLimit = 2 * 1024 * 1024;
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -162,7 +164,7 @@ public static partial class StreamManifest
         if (lines.Length == 0 || lines[0] != "#EXTM3U") throw new NotSupportedException("Geçerli HLS listesi bulunamadı.");
         if (lines.Any(line => (line.StartsWith("#EXT-X-KEY:") || line.StartsWith("#EXT-X-SESSION-KEY:")) &&
             HlsParameters(line).GetValueOrDefault("METHOD") != "NONE"))
-            throw new InvalidDataException("Şifreli yayınlar yerel indirmede desteklenmiyor.");
+            throw new InvalidDataException(ProtectedStream);
         if (lines.Any(line => line.StartsWith("#EXT-X-DEFINE:"))) throw new NotSupportedException("Bu HLS değişkenleri yerel olarak çözülemedi.");
         return lines;
     }
@@ -218,10 +220,10 @@ public static partial class StreamManifest
         return ParseHlsTrack(final, HlsLines(text));
     }
 
-    private static StreamPiece[] ParseHlsTrack(Uri uri, string[] lines)
+    private static StreamPiece[] ParseHlsTrack(Uri uri, string[] lines, bool live = false)
     {
-        if (!lines.Contains("#EXT-X-ENDLIST"))
-            throw new InvalidDataException("Canlı yayınlar bu indirme yöntemiyle desteklenmiyor.");
+        if (!live && !lines.Contains("#EXT-X-ENDLIST"))
+            throw new InvalidDataException(LiveStream);
         var result = new List<StreamPiece>();
         double seconds = 0;
         string? range = null;
@@ -249,7 +251,7 @@ public static partial class StreamManifest
             if (result.Count > PieceLimit) throw new NotSupportedException("HLS listesi çok fazla parça içeriyor.");
             (seconds, range, discontinuity) = (0, null, false);
         }
-        if (!result.Any(piece => !piece.Initialization) || seconds > 0)
+        if (seconds > 0 || !live && !result.Any(piece => !piece.Initialization))
             throw new InvalidDataException("HLS listesinde tüm parçalar bulunamadı.");
         return result.ToArray();
     }

@@ -92,6 +92,7 @@ internal static class NativeStreamSmoke
         Check(server.Ranges > 1, "HLS fMP4 bayt aralıkları sunucuya gönderilmedi.");
         await VerifyOutputAsync(fmp4);
         Console.WriteLine("PASS HLS fMP4, başlangıç parçası ve HTTP bayt aralıkları");
+        await VerifyLiveHlsAsync();
 
         var dash = await InspectJob("dash/video.mpd", StreamManifest.Dash, "dash.mp4");
         var muxProgress = new List<double>();
@@ -140,7 +141,9 @@ internal static class NativeStreamSmoke
         var absent = await InspectBridgeAsync(new("inspect-stream", server.Base + "not-found.m3u8", Mime:StreamManifest.Hls, Provider:"biyom"));
         Check(!absent.Ok && absent.ProviderDiagnostic?.Contains("HTTP 404") == true, "Yerel yayın listesi hatasının nedeni dönmedi.");
         var locked = await InspectBridgeAsync(new("inspect-stream", server.Base + "ts/locked.m3u8", Mime:StreamManifest.Hls, Provider:"biyom"));
-        Check(!locked.Ok && locked.ProviderDiagnostic?.Contains("geçersiz") == true, "Desteklenmeyen yayın tanısı dönmedi.");
+        Check(!locked.Ok && locked.ProviderDiagnostic == StreamManifest.ProtectedStream, "Korumalı yayın tanısı dönmedi.");
+        var liveDiagnostic = await InspectBridgeAsync(new("inspect-stream",server.Base + "dash/dynamic.mpd",Mime:StreamManifest.Dash,Provider:"biyom"));
+        Check(!liveDiagnostic.Ok && liveDiagnostic.ProviderDiagnostic == StreamManifest.LiveStream, "Canlı DASH tanısı dönmedi.");
         Console.WriteLine("PASS Biyom sağlayıcısı HTTP hatasını ve desteklenmeyen yayın listesini ayırır");
         await VerifySelectedTracksAsync();
         if (ceaFixtures) await VerifyEmbeddedCaptionsAsync();
@@ -444,6 +447,81 @@ internal static class NativeStreamSmoke
             return JsonDocument.Parse(await stdout);
         }
 
+        async Task VerifyLiveHlsAsync()
+        {
+            foreach (var (folder, manifest) in new[] { ("ts", "child.m3u8"), ("fmp4", "media.m3u8") })
+            {
+                string[] sourceLines = await File.ReadAllLinesAsync(Path.Combine(source, folder, manifest), token);
+                var segments = sourceLines.Select((line, index) => (line, index))
+                    .Where(item => item.line.StartsWith("#EXTINF:", StringComparison.Ordinal))
+                    .Select(item =>
+                    {
+                        int end = Array.FindIndex(sourceLines, item.index + 1, line => !line.StartsWith('#') && line.Length > 0);
+                        return string.Join('\n', sourceLines[item.index..(end + 1)]);
+                    }).ToArray();
+                string? header = sourceLines.FirstOrDefault(line => line.StartsWith("#EXT-X-MAP:", StringComparison.Ordinal));
+                int before = server.Ranges;
+                int[] previous = Enumerable.Range(0, 5).Select(index => server.Count($"/ts/part{index}.ts")).ToArray();
+                string live = $"/{folder}/record-live.m3u8";
+                server.SetPlaylist(live, Window(0, 0), Window(0, 2), Window(1, 2), Window(2, 2), Window(3, 2, ended:true));
+
+                string browserAddress = live[1..];
+                if (folder == "ts")
+                {
+                    browserAddress = "ts/live-master.m3u8";
+                    await File.WriteAllTextAsync(Path.Combine(source, browserAddress), """
+                        #EXTM3U
+                        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="langs",NAME="Turkish",URI="unused-audio.m3u8"
+                        #EXT-X-STREAM-INF:BANDWIDTH=1100000,RESOLUTION=1280x720,AUDIO="langs"
+                        unused-hd.m3u8
+                        #EXT-X-STREAM-INF:BANDWIDTH=450000,RESOLUTION=320x180
+                        record-live.m3u8
+                        """, token);
+                }
+
+                var job = LiveJob(browserAddress, $"live-{folder}.mkv");
+                await engine.RunLiveRecordingAsync(job, tools, token, () => { });
+                await VerifyOutputAsync(job);
+                Check(server.Count(live) == 5, "Yayın penceresi beklenen sırada yenilenmedi.");
+                Check(server.Count($"/{folder}/future-part.m4s") == 0, "Henüz tamamlanmamış LL-HLS parçası istendi.");
+                if (folder == "ts")
+                {
+                    Check(server.Count("/ts/unused-hd.m3u8") == 0 && server.Count("/ts/unused-audio.m3u8") == 0,
+                        "Ayrı sesli HLS kalitesi seçildi.");
+                    Check(Enumerable.Range(0, 5).All(index => server.Count($"/ts/part{index}.ts") - previous[index] == 1),
+                        "Kayan listede aynı medya parçası yeniden istendi.");
+                }
+                else Check(server.Ranges - before == 6, "fMP4 başlangıç parçası veya medya aralığı yeniden istendi.");
+
+                string gap = $"/{folder}/record-gap.m3u8";
+                server.SetPlaylist(gap, Window(0, 2), Window(3, 2, ended:true));
+                var lost = LiveJob(gap[1..], $"live-gap-{folder}.mkv");
+                await ExpectAsync<InvalidDataException>(() => engine.RunLiveRecordingAsync(lost, tools, token, () => { }));
+                Check(lost.Status != "Tamamlandı" && lost.FinalPath.Length == 0, "Sıra atlayan kayıt yayımlandı.");
+
+                string early = $"/{folder}/record-early.m3u8";
+                server.SetPlaylist(early, Window(0, 2), Window(1, 2, ended:true));
+                var shortJob = LiveJob(early[1..], $"live-short-{folder}.mkv");
+                await ExpectAsync<InvalidDataException>(() => engine.RunLiveRecordingAsync(shortJob, tools, token, () => { }));
+                Check(shortJob.Status != "Tamamlandı" && shortJob.FinalPath.Length == 0, "Erken biten canlı kayıt yayımlandı.");
+
+                Console.WriteLine($"PASS Canlı HLS {folder}, kayan liste, tekil parçalar ve eksik kayıt denetimi");
+
+                string Window(int start, int count, bool ended = false) =>
+                    "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:" + (700 + start) + "\n" +
+                    (header is null ? "" : header + "\n") + string.Join('\n', segments.Skip(start).Take(count)) + "\n" +
+                    (ended ? "#EXT-X-ENDLIST\n" : "#EXT-X-PART:DURATION=0.333,URI=\"future-part.m4s\"\n");
+            }
+
+            DownloadJob LiveJob(string path, string file)
+            {
+                var job = Job(path, StreamManifest.Hls, file);
+                job.Container = "mkv";
+                job.RecordingSeconds = 5;
+                return job;
+            }
+        }
+
         async Task VerifyEmbeddedCaptionsAsync()
         {
             const string master = """
@@ -598,6 +676,7 @@ internal static class NativeStreamSmoke
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stop = new();
         private readonly ConcurrentDictionary<string, int> calls = new();
+        private readonly ConcurrentDictionary<string, string[]> playlists = new();
         private readonly List<Task> connections = [];
         private readonly Task accepting;
         private readonly string root;
@@ -617,6 +696,7 @@ internal static class NativeStreamSmoke
         internal int Peak => peak;
         internal int Ranges => ranges;
         internal int Count(string path) => calls.GetValueOrDefault(path);
+        internal void SetPlaylist(string path, params string[] windows) => playlists[path] = windows;
 
         private async Task AcceptAsync()
         {
@@ -643,7 +723,8 @@ internal static class NativeStreamSmoke
                     if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase)) range = line[13..];
                 int count = calls.AddOrUpdate(path, 1, (_, old) => old + 1);
                 string file = Path.Combine(root, path.TrimStart('/'));
-                if (!File.Exists(file))
+                bool live = playlists.TryGetValue(path, out var windows);
+                if (!live && !File.Exists(file))
                 {
                     await stream.WriteAsync("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
                     return;
@@ -653,7 +734,8 @@ internal static class NativeStreamSmoke
                 {
                     ".m3u8" => StreamManifest.Hls, ".mpd" => StreamManifest.Dash, _ => "application/octet-stream"
                 };
-                byte[] data = await File.ReadAllBytesAsync(file, stop.Token);
+                byte[] data = live ? Encoding.UTF8.GetBytes(windows![Math.Min(count - 1, windows.Length - 1)]) :
+                    await File.ReadAllBytesAsync(file, stop.Token);
                 int begin = 0, end = data.Length - 1;
                 if (range is not null)
                 {

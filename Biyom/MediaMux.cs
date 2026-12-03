@@ -37,6 +37,16 @@ internal static class MediaMux
             double.IsFinite(value) ? value : 0;
     }
 
+    internal static async Task<double> DurationAsync(string root, string input, CancellationToken token)
+    {
+        using var probe = await ProbeAsync(root, input, "format=duration", token);
+        if (!probe.RootElement.TryGetProperty("format", out var format) || !format.TryGetProperty("duration", out var duration) ||
+            !double.TryParse(duration.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+            !double.IsFinite(value) || value <= 0)
+            throw new InvalidDataException("Medya süresi doğrulanamadı.");
+        return value;
+    }
+
     internal static async Task<string?> FirstAudioCodecAsync(string root, string input, CancellationToken token)
     {
         using var probe = await ProbeAsync(root, input, "stream=codec_name", token, "a:0");

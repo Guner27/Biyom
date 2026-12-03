@@ -13,7 +13,7 @@ public partial class MainWindow
     private bool CanResume(DownloadJob job) => Idle(job) && (job.Status is "Duraklatıldı" or "Bekletiliyor" or "Hata" ||
         !job.IsBrowserImage && job.Status == "İptal edildi");
     private bool CanPause(DownloadJob job) => !renewing.Contains(job.Id) &&
-        job.Status is "Kuyrukta" or "İndiriliyor" or "Bağlanıyor" or "Yeniden denenecek";
+        (job.Status == "Kuyrukta" || !job.IsLiveRecording && job.Status is "İndiriliyor" or "Bağlanıyor" or "Yeniden denenecek");
     private bool CanCancel(DownloadJob job) => !renewing.Contains(job.Id) &&
         job.Status is not ("Tamamlandı" or "İptal edildi" or "İptal ediliyor" or "Duraklatılıyor");
     private static bool HasSavedFile(DownloadJob job) => job.Status == "Tamamlandı" && File.Exists(job.FinalPath);
@@ -184,7 +184,7 @@ public partial class MainWindow
             Url = original.Url, SourcePage = original.SourcePage, Folder = original.Folder, FileName = original.FileName,
             QueueName = original.QueueName, CategoryOverride = original.CategoryOverride, MediaOnly = original.MediaOnly, ImageOnly = original.ImageOnly,
             GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession,
-            Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime,
+            Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, RecordingSeconds = original.RecordingSeconds,
             SubtitleFormat = original.SubtitleFormat, SubtitleBytes = original.SubtitleBytes, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,
             SelectedMediaTracks = original.SelectedMediaTracks,

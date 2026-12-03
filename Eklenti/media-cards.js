@@ -309,9 +309,12 @@
       const shown=video.filter(item=>item.format===activeFormat).sort((a,b)=>(b.height || 0)-(a.height || 0) ||
         Number(a.engine==='yt-dlp')-Number(b.engine==='yt-dlp'));
       const pending=[...records.values()].some(record=>record.state==='queued' || record.state==='pending');
+      const replies=[...records.values()].map(record=>record.reply);
+      const failure=replies.find(reply=>reply?.providerDiagnostic)?.providerDiagnostic ||
+        replies.find(reply=>reply?.message)?.message;
       status.textContent=notice || (pending ? (unique.length?'Diğer seçenekler hazırlanıyor…':'Kaliteler hazırlanıyor…') :
-        unique.length ? '' : [...records.values()].find(record=>record.reply?.message)?.reply.message ||
-          'Henüz indirilebilir medya bulunamadı. Videoyu oynatıp yeniden deneyin.');
+        unique.length ? '' : failure ||
+        'Bu oynatıcı için indirilebilir medya bulunamadı. Videoyu oynatın veya Biyom simgesinden sekmedeki kaynaklara bakın.');
       if (diagnostic) diagnostic.textContent=providerDiagnostic(shown,video);
       const separate=separateItems(video);
       const observedSubtitles=unique.filter(item=>item.kind==='subtitles');

@@ -46,7 +46,7 @@ public partial class ProgressWindow : Window
         Title = "Biyom · " + job.FileName;
         bool running = isActive();
         bool canResume = !running && job.Status is "Duraklatıldı" or "Bekletiliyor" or "Hata" or "İptal edildi";
-        PauseButton.Visibility = canResume ? Visibility.Collapsed : Visibility.Visible;
+        PauseButton.Visibility = canResume || (job.IsLiveRecording && running) ? Visibility.Collapsed : Visibility.Visible;
         ResumeButton.Visibility = canResume ? Visibility.Visible : Visibility.Collapsed;
         PauseButton.IsEnabled = job.Status is not ("Duraklatılıyor" or "İptal ediliyor") && (running || job.Status == "Kuyrukta");
         ResumeButton.IsEnabled = canResume;

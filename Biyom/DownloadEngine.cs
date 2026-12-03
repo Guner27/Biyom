@@ -37,7 +37,10 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public string HlsAudioPlaylist { get; set; } = "";
     public string SubtitleFormat { get; set; } = "";
     public int SubtitleBytes { get; set; }
-    [JsonIgnore] public bool UsesMediaTool => Youtube || StreamMime.Length > 0 || SubtitleFormat.Length > 0;
+    public int RecordingSeconds { get; set; }
+    [JsonIgnore] internal bool IsLiveRecording => RecordingSeconds > 0;
+    [JsonIgnore] internal double RecordedSeconds { get; set; }
+    [JsonIgnore] public bool UsesMediaTool => IsLiveRecording || Youtube || StreamMime.Length > 0 || SubtitleFormat.Length > 0;
     [JsonIgnore] internal string TransferStage { get; set; } = "";
     [JsonIgnore] internal bool IsProcessing { get; set; }
     [JsonIgnore] internal double? ProcessingPercent { get; set; }
@@ -92,8 +95,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public string SpeedText => IsTransferring && Speed > 0 ? Format((long)Speed) + "/sn" : "—";
     [JsonIgnore] internal bool UsesNativeStream => StreamKey.Length > 0 || HlsVideoPlaylist.Length > 0;
     [JsonIgnore] private bool HasStreamProgress => UsesNativeStream && MediaTracks.Any(track => track.FragmentCount > 0);
-    [JsonIgnore] private bool HasProgress => Total is > 0 || HasStreamProgress || ReliableEstimate is not null;
+    [JsonIgnore] private bool HasProgress => Total is > 0 || IsLiveRecording || HasStreamProgress || ReliableEstimate is not null;
     [JsonIgnore] public double Percent => Status == "Tamamlandı" ? 100 : IsProcessing ? ProcessingPercent ?? 0 :
+        IsLiveRecording ? Math.Min(99.9, RecordedSeconds * 100d / RecordingSeconds) :
         Total is > 0 ? Math.Min(99.9, Received * 100d / Total.Value) :
         HasStreamProgress ? Math.Min(99.9, MediaTracks.Sum(track => track.FragmentIndex) * 100d / MediaTracks.Sum(track => track.FragmentCount)) :
         ReliableEstimate is long estimate ? Math.Min(99.9, Received * 100d / estimate) : 0;
@@ -105,6 +109,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
     {
         get
         {
+            if (IsLiveRecording && IsTransferring)
+                return TimeSpan.FromSeconds(Math.Ceiling(RecordingSeconds - RecordedSeconds)).ToString(@"hh\:mm\:ss");
             long sampledBytes = transferRate?.SampledBytes ?? Received;
             bool exact = Total is > 0;
             var size = exact ? Total : transferRate is null ? ReliableEstimate : sampledEstimate;
@@ -422,7 +428,7 @@ public sealed partial class DownloadEngine : IDisposable
     }
 
     private async Task<HttpResponseMessage> RequestAsync(string url, long? from, long? to, string? tag,
-        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, IDisposable? initialLease = null, Func<Uri, Uri?>? streamReferer = null)
+        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, IDisposable? initialLease = null, Func<Uri, Uri?>? streamReferer = null, bool revalidate = false)
     {
         var uri = new Uri(url);
         for (int hop = 0; hop <= 12; hop++)
@@ -434,6 +440,7 @@ public sealed partial class DownloadEngine : IDisposable
             {
                 using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
                 request.Headers.AcceptEncoding.ParseAdd("identity");
+                if (revalidate) request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
                 if (from.HasValue) request.Headers.Range = new RangeHeaderValue(from, to);
                 if (tag is not null) request.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(tag));
                 if (hop == 0 && job is { Referer.Length: > 0 } && string.Equals(url, job.Url, StringComparison.Ordinal) &&
@@ -536,7 +543,7 @@ public sealed partial class DownloadEngine : IDisposable
             !string.Equals(response.Content.Headers.ContentDisposition?.DispositionType, "attachment", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Sunucu dosya yerine bir web sayfası döndürdü. Bağlantıyı veya tarayıcı oturumunu kontrol edin.");
         if (job.MediaOnly && response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() is
-            not ("video/mp4" or "video/webm" or "video/ogg" or "video/x-matroska" or "application/octet-stream"))
+            not ("video/mp4" or "video/webm" or "video/ogg" or "video/x-matroska" or "application/octet-stream" or "binary/octet-stream"))
             throw new IOException("Bağlantı desteklenen bir video dosyası döndürmedi.");
     }
 

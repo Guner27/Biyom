@@ -373,7 +373,8 @@ public sealed partial class DownloadEngine
         @"setts=dts=if(isnan(PREV_OUTDTS)\,DTS\,if(between(PREV_OUTDTS-DTS\,0\,0.001/TB)\,PREV_OUTDTS+ceil(0.0001/TB)\,DTS))" +
         @":pts=PTS+if(isnan(PREV_OUTDTS)\,0\,if(between(PREV_OUTDTS-DTS\,0\,0.001/TB)\,PREV_OUTDTS+ceil(0.0001/TB)-DTS\,0))";
 
-    internal static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, Action<long> onProgress, CancellationToken token)
+    internal static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, Action<long> onProgress,
+        CancellationToken token, string? failureMessage = null)
     {
         var start = new ProcessStartInfo(ffmpeg)
         {
@@ -396,11 +397,12 @@ public sealed partial class DownloadEngine
         if (process.ExitCode != 0 || diagnostic.Length > 0)
         {
             string? reason = MediaToolFailure.Classify(diagnostic);
-            string message = "Akış seçilen biçime birleştirilemedi.";
+            string message = failureMessage ?? "Akış seçilen biçime birleştirilemedi.";
             if (reason is not null) message += " " + reason;
             bool audioDtsConflict = diagnostic.Split('\n').Any(line => line.StartsWith("[aost#", StringComparison.Ordinal) &&
                 line.Contains("Non-monotonic DTS", StringComparison.OrdinalIgnoreCase));
-            throw new MediaToolFailure(message + " Yayın parçaları sonraki deneme için saklandı.", "FFmpeg", process.ExitCode, reason, audioDtsConflict);
+            if (failureMessage is null) message += " Yayın parçaları sonraki deneme için saklandı.";
+            throw new MediaToolFailure(message, "FFmpeg", process.ExitCode, reason, audioDtsConflict);
         }
     }
 

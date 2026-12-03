@@ -19,6 +19,7 @@ public partial class AddWindow : Window
     private readonly string formatDescription;
     private readonly bool image;
     private readonly bool browserImage;
+    private readonly bool allowLiveRecording;
     private readonly string sourcePage;
     private CancellationTokenSource? lookup;
     private bool ready, settingFields, nameEdited, categoryEdited, folderEdited, confirmed;
@@ -30,8 +31,9 @@ public partial class AddWindow : Window
         get
         {
             string safe = DownloadEngine.SafeName(NameBox.Text);
-            return requiredExtension.Length == 0 || safe.EndsWith(requiredExtension, StringComparison.OrdinalIgnoreCase)
-                ? safe : DownloadEngine.SafeName(Path.GetFileNameWithoutExtension(safe) + requiredExtension);
+            string extension = IsLiveRecording ? ".mkv" : requiredExtension;
+            return extension.Length == 0 || safe.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+                ? safe : DownloadEngine.SafeName(Path.GetFileNameWithoutExtension(safe) + extension);
         }
     }
     public string? SelectedCategory => categoryEdited ? CategoryBox.SelectedItem as string : image ? "Görüntü" : null;
@@ -39,10 +41,13 @@ public partial class AddWindow : Window
     public string QueueName { get; }
     public bool StartNow { get; private set; }
     public bool UseServerName => !nameEdited;
+    internal int RecordingSeconds { get; private set; }
+    private bool IsLiveRecording => LiveOptions.Visibility == Visibility.Visible;
 
     internal AddWindow(DownloadEngine engine, DownloadPreferences preferences, string defaultFolder, string queue,
         string address = "", string name = "", string cookie = "", bool replacement = false, string requiredExtension = "",
-        string formatDescription = "", bool image = false, string sourcePage = "", long browserImageBytes = 0)
+        string formatDescription = "", bool image = false, string sourcePage = "", long browserImageBytes = 0,
+        bool allowLiveRecording = false)
     {
         this.engine = engine;
         this.preferences = preferences;
@@ -54,8 +59,10 @@ public partial class AddWindow : Window
         this.image = image;
         browserImage = browserImageBytes > 0;
         this.sourcePage = sourcePage;
+        this.allowLiveRecording = allowLiveRecording;
         QueueName = preferences.Queues.Any(item => item.Name == queue) ? queue : DownloadPreferences.DefaultQueue;
         InitializeComponent();
+        RecordingSecondsBox.Text = LiveRecordingSource.DefaultSeconds.ToString();
 
         if (replacement)
         {
@@ -104,7 +111,25 @@ public partial class AddWindow : Window
     {
         if (!ready || replacement) return;
         nameEdited = false;
-        SetName(NameFromUrl(Address));
+        bool hls = allowLiveRecording && LiveRecordingSource.TryHls(Address, out _);
+        HlsRecordingToggle.Visibility = hls ? Visibility.Visible : Visibility.Collapsed;
+        if (!hls) HlsRecordingToggle.IsChecked = false;
+        UpdateRecordingMode();
+    }
+
+    private void HlsRecording_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ready && HlsRecordingToggle.Visibility == Visibility.Visible) UpdateRecordingMode();
+    }
+
+    private void UpdateRecordingMode()
+    {
+        bool live = allowLiveRecording && (LiveRecordingSource.TryParse(Address, out _) ||
+            HlsRecordingToggle.Visibility == Visibility.Visible && HlsRecordingToggle.IsChecked == true);
+        LiveOptions.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        StartButton.Content = T(live ? "Kaydet" : "İndir");
+        if (nameEdited) RefreshCategory();
+        else SetName(live ? "canlı-yayın.mkv" : NameFromUrl(Address));
         ScheduleLookup();
     }
 
@@ -134,7 +159,7 @@ public partial class AddWindow : Window
         RememberFolderBox.Content = F("“{0}” kategorisi için bu yolu hatırla", T(category));
         if (!folderEdited) FolderBox.Text = preferences.FolderForCategory(category, defaultFolder);
         FileIcon.Source = CategoryIcon.Source = ((FileIconConverter)FindResource("FileIcon")).Icon(category);
-        FormatLabel.Text = formatDescription.Length > 0 ? $"{T(category)} · {formatDescription}" : T(category);
+        FormatLabel.Text = IsLiveRecording ? "MKV" : formatDescription.Length > 0 ? $"{T(category)} · {formatDescription}" : T(category);
     }
 
     private void Folder_Changed(object sender, TextChangedEventArgs e)
@@ -145,7 +170,13 @@ public partial class AddWindow : Window
     private async void ScheduleLookup()
     {
         lookup?.Cancel();
-        if (!Protocol.TryFileUri(Address, out _)) return;
+        if (IsLiveRecording || !Protocol.TryFileUri(Address, out _))
+        {
+            lookup = null;
+            Hint.Text = "";
+            StartButton.IsEnabled = LaterButton.IsEnabled = true;
+            return;
+        }
         string address = Address;
         using var current = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         lookup = current;
@@ -214,9 +245,23 @@ public partial class AddWindow : Window
     private void Later_Click(object sender, RoutedEventArgs e) => Accept(start: false);
     private void Accept(bool start)
     {
-        if (!browserImage && !Protocol.TryFileUri(Address, out _))
+        if (IsLiveRecording)
         {
-            MessageBox.Show(this, T("Geçerli bir HTTP veya HTTPS bağlantısı girin."), T("Bağlantı gerekli"));
+            if (!int.TryParse(RecordingSecondsBox.Text, out int seconds) ||
+                seconds is < LiveRecordingSource.MinSeconds or > LiveRecordingSource.MaxSeconds)
+            {
+                MessageBox.Show(this, T("5 ile 3600 saniye arasında bir kayıt süresi girin."), T("Kayıt süresi"));
+                RecordingSecondsBox.Focus();
+                return;
+            }
+            RecordingSeconds = seconds;
+        }
+        else if (!browserImage && !Protocol.TryFileUri(Address, out _))
+        {
+            string message = allowLiveRecording
+                ? "Geçerli bir HTTP, HTTPS, RTMP, RTMPS veya SRT bağlantısı girin."
+                : "Geçerli bir HTTP veya HTTPS bağlantısı girin.";
+            MessageBox.Show(this, T(message), T("Bağlantı gerekli"));
             return;
         }
         if (!replacement)

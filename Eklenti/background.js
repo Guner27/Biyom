@@ -15,6 +15,8 @@ const hls = AkisHls.catalog(scope => {
 });
 const referrers = new Map();
 const mediaUrls = ['http://*/*','https://*/*'];
+const probeAttempts = new Map();
+let activeMediaProbes = 0;
 importScripts('subtitles.js');
 
 function captureReferer(details) {
@@ -36,7 +38,7 @@ if (chrome.webRequest.onSendHeaders) {
 function publicMedia({referer,...source}) { return source; }
 
 function grouped(sources,scope) {
-  return AkisHls.sources(sources.map(publicMedia),url => hls.info(scope,url));
+  return AkisHls.sources(sources.filter(source=>!source.fragment).map(publicMedia),url => hls.info(scope,url));
 }
 
 function activeDocument(frame) {
@@ -123,15 +125,16 @@ async function tabMedia(tabId) {
     const items = Array.isArray(players?.items) ? players.items : [];
     const subtitles=await subtitleCards(tabId,frame.frameId,frame.documentId,'',items);
     return {subtitles,candidates:sources.map(media => {
-      const linked = items.find(item => AkisMedia.matchesPlayer(media,item?.url));
-      const height = linked && (!media.stream || !media.hlsMaster && media.url===linked.url) && Number.isInteger(linked.height) && linked.height > 0 && linked.height <= 8640
-        ? linked.height : undefined;
+      const played = items.find(item => AkisMedia.matchesPlayer(media,item?.url));
+      const linked = played || items.find(item=>AkisMedia.playerUrls(item).some(url=>AkisMedia.matchesPlayer(media,url)));
+      const height = played && (!media.stream || !media.hlsMaster && media.url===played.url) &&
+        Number.isInteger(played.height) && played.height > 0 && played.height <= 8640 ? played.height : undefined;
       return {...media,frameId:frame.frameId,documentId:frame.documentId,playerMatch:!!linked,height};
     })};
   }));
-  const candidates=[...new Map(lists.flatMap(list=>list.candidates).sort((a,b) => a.time-b.time).map(media => [media.url,media])).values()]
-    .sort((a,b) => Number(!!b.hlsMaster)-Number(!!a.hlsMaster) ||
-      Number(!!b.stream)-Number(!!a.stream) || b.time-a.time);
+  const candidates=lists.flatMap(list=>list.candidates)
+    .sort((a,b) => Number(b.playerMatch)-Number(a.playerMatch) ||
+      Number(!!b.hlsMaster)-Number(!!a.hlsMaster) || Number(!!b.stream)-Number(!!a.stream) || b.time-a.time);
   return {candidates,subtitles:lists.flatMap(list=>list.subtitles).map(({entry,...track})=>track)};
 }
 
@@ -140,7 +143,7 @@ async function popupSource(message,kind) {
   const frame = await chrome.webNavigation.getFrame({tabId:message.tabId,frameId:message.frameId});
   if (!frame || frame.documentId !== message.documentId || !activeDocument(frame)) return null;
   const source = (await stored(message.tabId,message.frameId,frame.documentId))
-    .find(media => (kind === 'stream' ? media.stream : !media.stream) && media.url === message.url);
+    .find(media => !media.fragment && (kind === 'stream' ? media.stream : !media.stream) && media.url === message.url);
   return source && {source,page:frame.url,scope:keyFor(message.tabId,message.frameId,frame.documentId)};
 }
 const popupSender = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html');
@@ -153,23 +156,81 @@ async function stored(tab, frame, documentId) {
 function notify(tab,frame) {
   chrome.tabs.sendMessage(tab,{type:'AKIS_MEDIA_CHANGED'},{frameId:frame}).catch(() => {});
 }
+async function probeMedia(url, scope) {
+  const id = scope+'\n'+url;
+  const now = Date.now();
+  const previous = probeAttempts.get(id);
+  if (previous && now-previous.time < 60000) return previous.result;
+  if (activeMediaProbes >= 2) return '';
+  if (probeAttempts.size >= 256) probeAttempts.delete(probeAttempts.keys().next().value);
+  const recent = [...probeAttempts].filter(([key,entry])=>key.startsWith(scope+'\n') && now-entry.time < 30000);
+  if (recent.length >= 6) return '';
+  const result = readPrefix();
+  probeAttempts.set(id,{time:now,result});
+  return result;
+
+  async function readPrefix() {
+    activeMediaProbes++;
+    let reader;
+    try {
+      const response = await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+        headers:{Range:'bytes=0-4095'},signal:AbortSignal.timeout(1800)});
+      reader = response.body?.getReader();
+      const range = response.headers.get('content-range') || '';
+      if (!reader || response.status!==200 && !(response.status===206 && /^bytes 0-\d+\/(?:\*|\d+)$/i.test(range))) return '';
+      const prefix = new Uint8Array(4096);
+      let used = 0;
+      let done = false;
+      while (used < prefix.length) {
+        const chunk = await reader.read();
+        if (chunk.done) { done = true; break; }
+        const copy = chunk.value.subarray(0,prefix.length-used);
+        prefix.set(copy,used);
+        used += copy.byteLength;
+      }
+      const total = AkisMedia.responseSize(response.status,response.headers.get('content-length'),range);
+      return AkisMedia.inspectPrefix(prefix.subarray(0,used),total===used || response.status===200 && done);
+    } catch { return ''; }
+    finally {
+      if (reader) void reader.cancel().catch(()=>{});
+      activeMediaProbes--;
+    }
+  }
+}
+
 chrome.webRequest.onHeadersReceived.addListener(details => {
   const origin = referrers.get(details.requestId);
   referrers.delete(details.requestId);
-  if (details.tabId < 0 || details.method !== 'GET' || ![200,206].includes(details.statusCode)) return;
-  const type = details.responseHeaders?.find(h => h.name.toLowerCase() === 'content-type')?.value || '';
-  const media = AkisMedia.manifest(details.url,type) || AkisMedia.describe(details.url,type);
-  if (!media) return;
+  if (details.tabId < 0 || details.method !== 'GET' || ![200,206].includes(details.statusCode) || !activeDocument(details)) return;
+  const header = name => details.responseHeaders?.find(item=>item.name.toLowerCase()===name)?.value || '';
+  const type = header('content-type');
+  const name = AkisMedia.dispositionName(header('content-disposition'));
+  const manifest = AkisMedia.manifest(details.url,type,name);
+  const segment = !manifest && !!name && AkisMedia.isSegmentName(name);
+  const candidate = manifest || AkisMedia.describe(details.url,type,segment?'':name);
   const key = keyFor(details.tabId,details.frameId,details.documentId);
-  const referer = media.mime === 'video/mp4' && origin && origin.url === details.url &&
+  const kind = type.split(';')[0].trim().toLowerCase();
+  const manifestHint = !candidate && /^(?:|application\/octet-stream|text\/plain|application\/xml|text\/xml)$/.test(kind) &&
+    /(?:^|[./_-])(?:manifest|playlist|master)(?=$|[./_?-])/i.test(new URL(details.url).pathname);
+  const ambiguous = !segment && details.type==='xmlhttprequest' && (candidate?.mime==='video/mp4' || manifestHint);
+  if (!candidate && !ambiguous) return;
+  const sample = ambiguous ? probeMedia(details.url,key) : '';
+  const referer = origin && origin.url === details.url &&
     origin.tab === details.tabId && origin.frame === details.frameId && origin.documentId === details.documentId &&
     Date.now()-origin.time < 60000 ? origin.referer : '';
   const previous = sessions.get(key) || Promise.resolve();
   const next = previous.then(async () => {
+    const kind = await sample;
+    const media = kind==='hls' || kind==='dash'
+      ? AkisMedia.manifest(details.url,kind==='hls'?'application/vnd.apple.mpegurl':'application/dash+xml',name)
+      : candidate;
+    if (!media) return;
     const sources = await stored(details.tabId,details.frameId,details.documentId);
-    const total = details.responseHeaders?.find(h=>h.name.toLowerCase()==='content-range')?.value?.match(/\/(\d+)$/)?.[1];
-    const size = total || details.responseHeaders?.find(h => h.name.toLowerCase() === 'content-length')?.value;
-    const updated = [...sources.filter(v => v.url !== media.url),{...media,referer,size:Number(size)||0,time:Date.now()}].slice(-40);
+    const fragment = segment || kind==='fragment' || !media.stream && sources.some(item=>item.url===media.url && item.fragment);
+    const size = AkisMedia.responseSize(details.statusCode,header('content-length'),header('content-range'));
+    const entries = [...sources.filter(item=>item.url!==media.url),{...media,fragment,
+      referer:media.mime==='video/mp4'?referer:'',size,time:Date.now()}];
+    const updated = [...entries.filter(item=>!item.fragment).slice(-40),...entries.filter(item=>item.fragment).slice(-16)];
     if (inPrivateContext) {
       privateMedia.delete(key);
       privateMedia.set(key,updated);
@@ -186,6 +247,7 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
 async function clearTab(tabId) {
   hls.clear(PREFIX+tabId+':');
   quality.clear(tabId+':');
+  for (const key of probeAttempts.keys()) if (key.startsWith(PREFIX+tabId+':')) probeAttempts.delete(key);
   for (const [id,item] of referrers) if (item.tab === tabId) referrers.delete(id);
   if (inPrivateContext) {
     for (const key of privateMedia.keys()) if (key.startsWith(PREFIX + tabId + ':')) privateMedia.delete(key);
@@ -422,8 +484,12 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);
       const subtitles=message.url ? await subtitleCards(sender.tab.id,sender.frameId,sender.documentId,message.url) : [];
-      return {ok:true,...AkisMedia.resolve(message.url,message.mime,
-        grouped(sources,keyFor(sender.tab.id,sender.frameId,sender.documentId))),subtitles:subtitles.map(({entry,...track})=>track)};
+      const scope = keyFor(sender.tab.id,sender.frameId,sender.documentId);
+      const blocked = sources.filter(source=>source.fragment);
+      const player = Array.isArray(message.alternatives)
+        ? {alternatives:message.alternatives,otherSources:message.otherSources,multiple:message.multiple} : null;
+      return {ok:true,...AkisMedia.resolve(message.url,message.mime,[...grouped(sources,scope),...blocked],player),
+        subtitles:subtitles.map(({entry,...track})=>track)};
     }
     if (message?.type === 'AKIS_SUBTITLE_DOWNLOAD' && (hasFrame || popup)) {
       const tabId=popup?message.tabId:sender.tab.id, frameId=popup?message.frameId:sender.frameId;
@@ -440,16 +506,17 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
         sourcePage,title:(String(message.title||'Video').slice(0,440)+' · '+track.label),container:'srt',requestId:crypto.randomUUID()});
     }
     if (message?.type === 'AKIS_DOWNLOAD') {
-      const media = AkisMedia.describe(message.url,message.mime);
+      const observed = popup ? (await popupSource(message,'file'))?.source :
+        (await stored(sender.tab.id,sender.frameId,sender.documentId)).find(item=>item.url===message.url);
+      if (popup && !observed) return {ok:false,message:'Video kaynağı artık bu tarayıcı belgesinde bulunmuyor. Listeyi yeniden açın.'};
+      if (observed?.fragment || observed?.stream) return {ok:false,message:'Bu adres tek başına bir video dosyası değil.'};
+      const media = AkisMedia.describe(message.url,observed?.mime || message.mime);
       if (!media) return {ok:false,message:'Bu bağlantıda doğrudan video dosyası bulunamadı.'};
-      // Only a Referer recorded on the successful browser request can accompany that exact URL.
-      const observed = media.mime !== 'video/mp4' ? null : popup ? (await popupSource(message,'file'))?.source :
-        (await stored(sender.tab.id,sender.frameId,sender.documentId)).find(item => item.url === media.url);
       const key = (sender.tab?.id ?? 'popup') + ':' + media.url;
       if (pending.has(key)) return {ok:false,message:'Bu video zaten aktarılıyor.'};
       pending.add(key);
       try {
-        return await native({action:'download',url:media.url,mime:media.mime,title:String(message.title || media.name).slice(0,512),requestId:crypto.randomUUID(),...(observed?.referer ? {referer:observed.referer} : {})});
+        return await native({action:'download',url:media.url,mime:media.mime,title:String(message.title || media.name).slice(0,512),requestId:crypto.randomUUID(),...(media.mime==='video/mp4' && observed?.referer ? {referer:observed.referer} : {})});
       } finally { pending.delete(key); }
     }
     return {ok:false,message:'Bilinmeyen istek.'};

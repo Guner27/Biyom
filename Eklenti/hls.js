@@ -29,7 +29,7 @@
     for (const line of lines) {
       if (line.startsWith('#EXT-X-SESSION-KEY:')) {
         const key = attributes(line);
-        if (key.KEYFORMAT && key.KEYFORMAT !== 'identity' || /^skd:/i.test(key.URI || '')) return null;
+        if (key.METHOD !== 'NONE' || key.KEYFORMAT && key.KEYFORMAT !== 'identity' || /^skd:/i.test(key.URI || '')) return null;
       }
       if (!line.startsWith('#EXT-X-MEDIA:')) continue;
       const item = attributes(line);

@@ -69,7 +69,7 @@ public partial class MainWindow
             foreach (var job in jobs.Where(j => j.QueueName == queue.Name && !renewing.Contains(j.Id)))
             {
                 bool running = active.ContainsKey(job.Id);
-                if (!open && running && job.Status is not ("Duraklatılıyor" or "İptal ediliyor"))
+                if (!open && running && !job.IsLiveRecording && job.Status is not ("Duraklatılıyor" or "İptal ediliyor"))
                 {
                     job.ResumeOnSchedule = true;
                     PauseJob(job);

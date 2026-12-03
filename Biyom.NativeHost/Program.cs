@@ -29,14 +29,20 @@ try
             catch (InvalidDataException) when (request.Provider != "biyom") { throw; }
             catch (System.Net.Http.HttpRequestException ex)
             {
-                providerDiagnostic = ex.StatusCode is { } code
-                    ? $"Yayın listesi alınamadı (HTTP {(int)code})." : "Yayın listesi alınamadı.";
+                providerDiagnostic = ex.StatusCode switch
+                {
+                    System.Net.HttpStatusCode.Forbidden => "Sunucu yayın listesi isteğini reddetti (HTTP 403). Videoyu yeniden açıp deneyin.",
+                    System.Net.HttpStatusCode.Gone => "Yayın listesi adresi artık geçerli değil (HTTP 410). Videoyu yeniden açın.",
+                    { } code => $"Yayın listesi alınamadı (HTTP {(int)code}).",
+                    _ => "Yayın listesi alınamadı."
+                };
             }
             catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException)
             {
                 providerDiagnostic = ex switch
                 {
                     NotSupportedException => "Yayın listesi yapısı Biyom tarafından desteklenmiyor.",
+                    InvalidDataException { Message: StreamManifest.ProtectedStream or StreamManifest.LiveStream } => ex.Message,
                     InvalidDataException => "Yayın listesi geçersiz veya desteklenmeyen bir yayın içeriyor.",
                     _ => "Yayın listesi okunamadı."
                 };
@@ -64,7 +70,7 @@ try
                 .Where(group => group.Audio.Length + group.Subtitles.Length > 0).ToArray() };
         }
     }
-    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.17).");
+    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.18).");
     else
     {
         using var pipe = new NamedPipeClientStream(".", Protocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

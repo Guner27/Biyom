@@ -25,13 +25,13 @@ public static partial class StreamManifest
             try { mpd = XElement.Load(reader); }
             catch (XmlException) { throw new InvalidDataException("DASH yayın listesi okunamadı."); }
             if (mpd.Name.LocalName != "MPD") throw new NotSupportedException("Geçerli DASH listesi bulunamadı.");
+            if (mpd.Descendants().Any(node => node.Name.LocalName == "ContentProtection"))
+                throw new InvalidDataException(ProtectedStream);
             if (Attr(mpd, "type") is not (null or "static"))
-                throw new InvalidDataException("Canlı yayınlar bu indirme yöntemiyle desteklenmiyor.");
+                throw new InvalidDataException(LiveStream);
             var periods = Elements(mpd, "Period").Take(2).ToArray();
             if (periods.Length != 1) throw new NotSupportedException("Bu DASH yayınında birden fazla dönem var.");
             period = periods[0];
-            if (mpd.Descendants().Any(node => node.Name.LocalName == "ContentProtection"))
-                throw new InvalidDataException("Şifreli yayınlar yerel indirmede desteklenmiyor.");
             seconds = Attr(period, "duration") is { } duration ? Duration(duration) :
                 Duration(Attr(mpd, "mediaPresentationDuration")) - Duration(Attr(period, "start"));
             representations = Elements(period, "AdaptationSet")

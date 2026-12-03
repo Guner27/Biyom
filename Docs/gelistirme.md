@@ -19,18 +19,18 @@ HLS ana listesi (`.m3u8`) veya DASH manifesti (`.mpd`) mevcutsa kalite seçenekl
 
 ## Biyom’da doğrulanan durum
 
-- Uzantı ağ yanıtlarını izliyor. Uygun MP4, WebM, Ogg ve MKV dosyalarını URL veya MIME türünden, HLS ve DASH kaynaklarını URL veya bilinen manifest MIME türünden tanıyor. Yerel örnekte uzantısız bir MP4, `video/mp4` ile algılandı. `application/octet-stream` ile aynı adres kaçtı. `video/mp4` olarak dönen bir CMAF segmenti de tam dosya adayı olarak kabul edildi. [Medya sınıflandırması](Eklenti/media.js)
-- Oynatıcı üstündeki menü seçili `currentSrc` ve aynı belge ve çerçevede gözlenen kaynaklarla başlıyor. Diğer `<source>` adresleri topluca alınmıyor. Araç çubuğundaki kaynak listesi HLS ve DASH kayıtlarını filtreliyor. [Oynatıcı menüsü](Eklenti/content.js) · [Ağ gözlemi ve araç çubuğu listesi](Eklenti/background.js)
+- Uzantı MP4, WebM, Ogg ve MKV dosyaları için URL, MIME ve sunucunun bildirdiği dosya adını birlikte değerlendirir. HLS ve DASH listeleri de bu sinyallerden tanınır. Uygun belirsiz yanıtlarda en çok 4 KiB incelenir ve doğrulanan tek CMAF parçaları kart oluşturmaz. [Medya sınıflandırması](../Eklenti/media.js) · [ISO BMFF medya segmentleri](https://www.w3.org/TR/mse-byte-stream-format-isobmff/)
+- Oynatıcı menüsü seçili `currentSrc` ile aynı videonun `<source>` seçeneklerini kullanır. Birden fazla oynatıcı olup ağ kaynağı belirli bir videoyla ilişkilendirilemezse kaynak sekmenin araç çubuğu listesinden erişilebilir. [Oynatıcı menüsü](../Eklenti/content.js) · [Ağ gözlemi ve araç çubuğu listesi](../Eklenti/background.js)
 - YouTube için sayfa bazlı kalite çözümleme kullanılır. Diğer sitelerde HLS/DASH kaliteleri için Biyom önce manifesti inceler ve gerektiğinde yt-dlp’ye başvurur. Aşağıdaki yerel motor bölümü hangi yayınların yt-dlp gerektirmediğini açıklar.
 
 ## Önerilen geliştirme sırası
 
-1. [ ] **Kalite listesini kaynaktan çıkar.** HLS ana listesinden ve DASH manifestinden kalite ve ses seçeneklerini **İndir** menüsünde göster. Doğrudan oynatıcıda mevcut `<source>` adreslerini topla. Yalnızca seçili kalitesi görünür olan oynatıcılarda, yeni kaynaklar geldikçe menüyü güncelle. Çözünürlük bilgisi doğrulanabiliyorsa göster.
-2. [ ] **Tam dosyayı ve yayın parçasını ayır.** Birlikte değerlendirilecek ipuçları arasında URL, `Content-Type`, `Content-Disposition`, toplam boyut ve oynatıcıyla eşleşme bulunuyor. Belirsiz adaylarda sınırlı içerik doğrulamasını değerlendir. İlk testler uzantısız MP4, genel MIME ile gelen manifest, `206 Partial Content` ile oynatılan tam MP4 ve `video/mp4` görünen tek CMAF segmentini kapsasın.
-3. [ ] **HLS ve DASH’i araç çubuğunda da göster.** Oynatıcı üstüne düğme yerleştirilemeyen sayfalarda Biyom simgesinden kalite listesine erişilebilsin. Kaynağı sekme, çerçeve ve belge bilgisiyle ilişkilendir. Aynı sayfadaki birden fazla video ve reklamla karışma durumlarını test et.
-4. [ ] **Bulunan kaynağın indirilememesini ayrı teşhis et.** Algılama, kalite çözümleme ve indirme hataları için ayrı durum mesajları göster. `403` vakasında önce oynatıcının ve masaüstü uygulamasının isteklerini karşılaştır. Gerektiği doğrulanırsa, seçilen kaynak için gerekli `Referer` gibi bilgilerin kullanımını incele. Süresi dolmuş adres ve DRM koruması için anlaşılır durum mesajları göster.
+1. [x] **Kalite listesini kaynaktan çıkar.** HLS ana listesi ve DASH manifestinden kalite ve ses seçenekleri okunur. Oynatıcının ilan ettiği doğrudan `<source>` seçenekleri ve eşleşen yeni ağ kaynakları, açık panelde sayfa yenilemeden güncellenir. Çözünürlük adresle eşleşen oynatıcıdan, manifestten veya desteklenen medya örneğinden alınır.
+2. [x] **Tam dosyayı ve yayın parçasını ayır.** URL, `Content-Type` ve `Content-Disposition` birlikte değerlendirilir. `206 Partial Content` yanıtında tam boyut, geçerli `Content-Range` üzerinden alınır. Sınırlı içerik örneği HLS/DASH listelerini ve ayrı CMAF parçalarını ayırmaya yardımcı olur. Uzantısız MP4, genel MIME ile gelen manifest, tam MP4’ün 206 yanıtı ve tek CMAF segmenti testlerle doğrulanır.
+3. [x] **HLS ve DASH’i araç çubuğunda da göster.** HLS/DASH kalite seçenekleri Biyom simgesinden açılan listede bulunur. Kaynak sekme, çerçeve ve belgeye bağlı kalır. Birden fazla video olduğunda, ilişkilendirilemeyen ağ kaynağı tek bir oynatıcıya atanmaz. Doğrulanmış eşleşmeler araç çubuğunda öne çıkar.
+4. [x] **Bulunan kaynağın indirilememesini ayrı teşhis et.** Kaynak bulunamadığında, yayın listesi çözülemediğinde ve indirme sunucu tarafından reddedildiğinde ayrı mesajlar gösterilir. MP4’te yalnızca aynı belge ve adres için gözlenen başarılı isteğin `Referer` başlığı aktarılır. HTTP 403, süresi dolan adres ve şifreli/DRM korumalı yayınlar için doğrudan hata açıklaması verilir.
 
-İlk geliştirme turunda aynı video üzerinde **ana listeden kalite çıkarma** ve **yayın parçalarının tam dosya olarak listelenmesini önleme** birlikte doğrulanabilir. Siteye özgü nedenleri, sorun gözlenen bir sayfanın ağ istekleriyle teyit etmek gerekir.
+Bu bölümdeki dört madde tamamlandı. Canlı yayın kayıtları ve diğer protokol sağlayıcıları, aşağıdaki **Yeni protokoller ve geliştirme sırası** bölümünde izlenir.
 
 
 ## yt-dlp olmadan akış indirme
@@ -49,7 +49,7 @@ Biyom daha önce HLS kalitelerini tarayıcıda okuyabiliyordu. Kart seçildiğin
 
 - Şifresiz, sonlu HLS’te TS ve parçalı MP4 okunur. Başlangıç parçası, bayt aralığı, ayrı ses listesi ve zaman çizelgesi korunur. DASH tarafında tek dönemli, sabit ve parçalı MP4 kullanan uygun **SegmentTemplate** ve **SegmentList** düzenleri işlenir. [HLS standardı](https://www.rfc-editor.org/rfc/rfc8216) · [DASH-IF zamanlama modeli](https://dashif.org/Guidelines-TimingModel/)
 - İndirilecek parçalar sunucunun manifestinden gelir. Bir görev en çok sekiz bağlantı kullanır ve daha düşük genel, site veya dosya sınırlarına uyar. Geçici ağ hatalarında parça yeniden denenir. Aynı manifestle devam ederken bitmiş parçalar tekrar istenmez. Manifest değişirse eski ve yeni düzenin parçaları karıştırılmaz.
-- FFmpeg yereldeki parçaları okur ve uyumlu ses ile görüntüyü yeniden kodlamadan MP4 veya MKV’ye birleştirir. Eksiksiz parça listesi ve başarılı birleştirme tamamlanma koşuludur. Canlı yayın ve şifreli içerik yerel motor kapsamı dışındadır. [FFmpeg Streamcopy](https://ffmpeg.org/ffmpeg.html#Streamcopy)
+- FFmpeg yereldeki parçaları okur ve uyumlu ses ile görüntüyü yeniden kodlamadan MP4 veya MKV’ye birleştirir. Eksiksiz parça listesi ve başarılı birleştirme tamamlanma koşuludur. Sonlu indirme ve canlı kayıt ayrı işlerdir. Korumalı içerik bu yolların kapsamı dışındadır. [FFmpeg Streamcopy](https://ffmpeg.org/ffmpeg.html#Streamcopy)
 - Yerel motorun çözemediği manifest düzenleri için mevcut yt-dlp çözümleme yolu kullanılabilir. Panel her iki yolun seçeneklerini ortak kartlarda sunar.
 
 ### Diğer yayın biçimleri
@@ -59,6 +59,28 @@ Biyom daha önce HLS kalitelerini tarayıcıda okuyabiliyordu. Kart seçildiğin
 - **MSE ve blob adresleri.** Blob adresi oynatıcının bellekteki kaynağı olabilir. Doğrulanabilir manifest veya özgün medya isteklerini aynı sekme, belge ve oynatıcıyla eşleştirmek gerekir. [W3C Media Source Extensions](https://www.w3.org/TR/media-source-2/)
 - **Canlı HLS/DASH ve gerçek zamanlı medya.** Canlı HLS/DASH için ayrı bir kayıt görevi, kayan yayın penceresini ve durdurunca oluşan dosyayı yönetebilir. WebRTC, sonlu HTTP parça listesi sunmadığı için farklı bir kayıt modeline ihtiyaç duyar. [HLS standardı](https://www.rfc-editor.org/rfc/rfc8216) · [DASH-IF dinamik yayın modeli](https://dashif.org/Guidelines-TimingModel/#dynamic-presentations) · [W3C WebRTC](https://www.w3.org/TR/webrtc/)
 
+
+### Yeni protokoller ve geliştirme sırası
+
+| Protokol | Biyom’daki yol |
+| --- | --- |
+| RTMP, RTMPS, SRT | **Bağlantı Ekle** üzerinden verilen doğrudan video adresi için süreli MKV kaydı. Biyom FFmpeg’in RTMP/RTMPS ve SRT alıcılarını kullanır, görüntü ve mevcut sesleri yeniden kodlamadan kaydeder ve süreyi FFprobe ile doğrular. RTMPS sertifikası doğrulanır. SRT istemci bağlantısı ve MPEG-TS desteklenir. URL’deki `mode=caller`, `streamid` ve `latency` seçenekleri kabul edilir. Eksik kayıt tamamlandı sayılmaz. [FFmpeg protokol belgeleri](https://ffmpeg.org/ffmpeg-protocols.html) |
+| LL-HLS | Biyom kayan pencerede yayımlanmış tam segmentleri kaydeder. Tam segment sunan LL-HLS listelerinde de bu yol kullanılabilir. Daha düşük gecikme için kısmi segmentlerin, delta listelerinin ve beklemeli liste yenilemesinin takibi ayrı bir aşamadır. Bir parçayla onu kapsayan tam segment iki kez yazılmamalı. [Apple LL-HLS belgeleri](https://developer.apple.com/documentation/http-live-streaming/enabling-low-latency-http-live-streaming-hls) |
+| LL-DASH | Canlı MPD yenilenmeli ve yayın saati ile DVR penceresi izlenmeli. Başlangıçta tamamlanmış segmentleri mevcut DASH çözümleyicisine bağlamak, sonraki aşamada `availabilityTimeOffset` ve `availabilityTimeComplete` bilgileriyle tam CMAF kutularını yayın sırasında almak mümkün. [DASH-IF oynatıcı belgeleri](https://dashif.org/dash.js/pages/usage/low-latency.html) · [DASH-IF zamanlama modeli](https://dashif.org/Guidelines-TimingModel/) |
+| WebRTC | Kullanıcının tarayıcıda açıkça başlattığı oynatıcı kaydı veya yayıncının sunduğu WHEP adresinden bağlantı kurulması ayrı işler. Genel WebRTC oturumunun sinyalleşmesi siteye bağlıdır. Tarayıcı yolu için oynatıcının mevcut ses ve görüntü izleri kaydedilebilir. [W3C MediaStream Recording](https://www.w3.org/TR/mediastream-recording/) · [IETF WHEP taslağı](https://datatracker.ietf.org/doc/html/draft-ietf-wish-whep) |
+| MoQ | Yayıncıyla uyumlu bir abonelik protokolü sürümü, akış kataloğu ve medya paketleme biçimi seçilmeli. Bir yayıncı ve istemci birlikte doğrulandıktan sonra izler yerel dosyaya yazılabilir. [IETF MoQ Transport çalışma belgesi](https://datatracker.ietf.org/doc/draft-ietf-moq-transport/) |
+| MSS | `SmoothStreamingMedia` manifestindeki `StreamIndex`, kalite ve parça zamanlamasını çözümleyip uyumlu başlangıç verisini hazırlamak gerekir. Şifresiz isteğe bağlı bir örnekle N_m3u8DL-RE entegrasyonu veya yerel çözümleyici değerlendirilebilir. [Microsoft MSS manifesti](https://learn.microsoft.com/en-us/previous-versions/iis/smooth-streaming-client/iis-smooth-streaming-client-manifest-format) · [N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE) |
+| HDS | `.f4m` ve bootstrap bilgisini çözümleyen, parçaları doğru sırada yeniden paketleyen ayrı bir sağlayıcı gerekir. FFmpeg’in `hds` bileşeni çıktı üretir. İlk destek, doğrulanabilir bir şifresiz test yayınına göre değerlendirilir. [Adobe HDS](https://helpx.adobe.com/primetime/psdk/dhls/PSDKs/psdk_glossary.html) · [FFmpeg HDS biçimi](https://ffmpeg.org/ffmpeg-formats.html#hds) |
+
+### Canlı HLS kayıt yöntemlerinin karşılaştırması
+
+| Araç | Biyom için çıkarım |
+| --- | --- |
+| Streamlink | Kayan listede canlı ucun birkaç parça gerisinden başlar. Varsayılan gecikme payı üç segmenttir. Manifest tekrarları ve eşzamanlı indirmeler yapılandırılabilir. Kısa bir tampon, henüz yayımlanmamış parçaları beklemeden başlangıç ve kalan parça penceresi için denge sağlar. [Streamlink HLS seçenekleri](https://streamlink.github.io/cli.html#hls-options) |
+| yt-dlp | Yerel HLS yükleyicisi, kaynak canlı olarak işaretlendiyse FFmpeg yoluna geçer. FFmpeg ile kayıt geniş kapsam sağlar. Biyom’un kendi parça denetimi, bağlantı sınırları, sıra kontrolü ve eksik çıktıyı yayımlamama davranışı mevcut HTTP yoluyla korunabilir. [yt-dlp HLS kaynak kodu](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/downloader/hls.py) |
+| N_m3u8DL-RE | Süreli canlı kayıt, anlık birleştirme ve VOD gibi kaydetme seçenekleri sunar. Biyom süre sınırını kullanır ve tam segmentleri doğruladıktan sonra bir kez birleştirir. [N_m3u8DL-RE kullanımı](https://github.com/nilaoda/N_m3u8DL-RE/blob/main/README.en.md) |
+
+Biyom son iki tamamlanmış segmentten başlar. Yenilenen listelerde `EXT-X-MEDIA-SEQUENCE` ile ilerler ve aynı sırayı tekrar istemez. Dört bağlantıyı ve mevcut uygulama, site ve görev limitlerini aşmaz. Liste ilerlediğinde hedef parça süresini, ilerlemediğinde sürenin yarısını gözeterek yeniden sorgular. Kayan pencere beklenen sırayı geride bırakırsa veya yayın seçilen süreden önce biterse final dosyası yayımlanmaz. FFmpeg’e yalnızca yerel parçalar verilir ve MKV süresi yayımlamadan önce doğrulanır. [RFC 8216 oynatma listesi yenileme](https://www.rfc-editor.org/rfc/rfc8216#section-6.3.4)
 
 ## Opera ve Edge’de doğrulama
 

@@ -36,9 +36,11 @@
     }
   }
   function sources(video) {
-    const url = video.currentSrc || video.src || video.querySelector('source')?.src || '';
-    const source = [...video.querySelectorAll('source')].find(s => s.src === url);
-    return {url,mime:source?.type || ''};
+    const alternatives = [...video.querySelectorAll('source[src]')].slice(0,12).map(source=>({url:source.src,mime:source.type}));
+    if (video.src && !alternatives.some(source=>source.url===video.src)) alternatives.unshift({url:video.src,mime:''});
+    const url = video.currentSrc || video.src || alternatives[0]?.url || '';
+    const mime = alternatives.find(source=>source.url===url)?.mime || '';
+    return {url,mime,alternatives:alternatives.slice(0,12)};
   }
   const activeSubtitleTimes=new WeakMap();
   function activeSubtitles(video) {
@@ -153,7 +155,10 @@
       if (!item.open || item.busy || item.refreshing) return;
       const page=AkisMedia.youtubePage(location.href);
       const selected=sources(video);
-      const key=page ? page+'\n'+selected.url : selected.url;
+      const peers = [...overlays.keys()].filter(other=>other!==video && other.isConnected);
+      const otherSources = peers.slice(0,12).flatMap(other=>AkisMedia.playerUrls(sources(other))).slice(0,12).map(url=>({url}));
+      const context = {...selected,otherSources,multiple:peers.length>0};
+      const key = JSON.stringify([page,context]);
       const changed=item.lastKey!==key;
       if (changed) {
         item.lastKey=key;
@@ -166,8 +171,9 @@
       const epoch=item.epoch;
       item.refreshing=true;
       try {
-        const result=await send({type:'AKIS_RESOLVE',...selected});
-        if (!item.open || epoch!==item.epoch || page!==AkisMedia.youtubePage(location.href) || selected.url!==sources(video).url) return;
+        const result=await send({type:'AKIS_RESOLVE',...context});
+        if (!item.open || epoch!==item.epoch || page!==AkisMedia.youtubePage(location.href) ||
+            JSON.stringify(selected)!==JSON.stringify(sources(video))) return;
         if (!result?.ok) {
           if (page) cards.setSources(youtube);
           else cards.reset(result?.message || 'Medya seçenekleri alınamadı.');
@@ -304,7 +310,7 @@
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if (sender.id!==chrome.runtime.id || message?.type!=='AKIS_PLAYER_SOURCES') return;
     const items=[...overlays.keys()].filter(video=>video.isConnected && /^(?:https?:\/\/|blob:)/i.test(video.currentSrc))
-      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight,activeSubtitles:activeSubtitles(video),
+      .slice(0,32).map(video=>({...sources(video),height:video.videoHeight,activeSubtitles:activeSubtitles(video),
         subtitles:[...video.querySelectorAll('track[src]')].filter(track=>['subtitles','captions'].includes(track.kind))
           .slice(0,8).map(track=>({url:track.src,label:track.label,language:track.srclang}))}));
     reply({items});

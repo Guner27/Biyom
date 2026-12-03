@@ -174,7 +174,7 @@ public partial class MainWindow : Window
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
                 requiredExtension: youtube || stream || subtitle ? "." + request!.Container : extension, formatDescription: format,
-                image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength);
+                image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength, allowLiveRecording: request is null);
             downloadDialog = dialog;
             GuardSettingsInput(dialog);
             using var registration = token.Register(() => Dispatcher.BeginInvoke(() =>
@@ -183,6 +183,7 @@ public partial class MainWindow : Window
             }));
             if (token.IsCancellationRequested || !await dialog.ShowConfirmationAsync() || closing || token.IsCancellationRequested)
                 return new(false, "Aktarım iptal edildi.");
+            media |= dialog.RecordingSeconds > 0;
             var job = new DownloadJob
             {
                 DateAdded = DateTimeOffset.UtcNow,
@@ -197,6 +198,7 @@ public partial class MainWindow : Window
                 Youtube = youtube, StreamMime = stream ? request!.Mime : "",
                 SubtitleFormat = subtitle ? request!.Mime : "", SubtitleBytes = subtitle ? request!.SubtitleBytes : 0, VideoHeight = request?.Height ?? 0,
                 AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv",
+                RecordingSeconds = dialog.RecordingSeconds,
                 VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", SelectedMediaTracks = request?.MediaTracks, StreamKey = request?.StreamKey ?? "",
                 HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
             };
@@ -304,7 +306,8 @@ public partial class MainWindow : Window
         speedTimer.Start();
         try
         {
-            if (j.UsesNativeStream)
+            if (j.IsLiveRecording) await engine.RunLiveRecordingAsync(j, AppContext.BaseDirectory, cts.Token, SaveState);
+            else if (j.UsesNativeStream)
             {
                 try { await engine.RunStreamAsync(j, AppContext.BaseDirectory, cts.Token, SaveState); }
                 catch (NotSupportedException) when (j.StreamKey.Length == 0 && j.HlsVideoPlaylist.Length > 0)
@@ -336,6 +339,8 @@ public partial class MainWindow : Window
             {
                 System.Net.HttpStatusCode.Forbidden => T("Sunucu isteği reddetti (HTTP 403). Videoyu tarayıcıda yeniden açıp tekrar deneyin."),
                 System.Net.HttpStatusCode.Unauthorized => T("Sunucu oturum doğrulaması istedi (HTTP 401)."),
+                System.Net.HttpStatusCode.NotFound when j.MediaOnly => T("Medya adresi bulunamadı (HTTP 404). Videoyu tarayıcıda yeniden açıp tekrar seçin."),
+                System.Net.HttpStatusCode.Gone => T("Bağlantı artık geçerli değil (HTTP 410). Kaynaktan yeni bir bağlantı alın."),
                 _ => ex.Message
             };
             DownloadStorage.Log(j, ex, j.UsesMediaTool ? "media" : "http");

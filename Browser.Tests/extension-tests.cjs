@@ -2,7 +2,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 const folder = path.resolve(__dirname,'../Eklenti');
 let passed=0;
 function test(name,fn) { fn(); passed++; console.log('PASS '+name); }
-const context = vm.createContext({URL});
+const context = vm.createContext({URL,TextDecoder});
 vm.runInContext(fs.readFileSync(path.join(folder,'media.js'),'utf8'),context);
 const media=context.AkisMedia;
 test('MP4, WebM ve Ogg bağlantılarını tanıma',()=> {
@@ -35,6 +35,23 @@ test('Yayın manifestleri MIME ile bulunur, başlangıç ve medya parçaları do
   for (const name of ['init.mp4','init-42.mp4','segment_12.mp4','chunk12.mp4','a.cmfv','a.m4f'])
     assert.equal(media.describe('https://cdn.test/'+name,'video/mp4'),null);
   assert.ok(media.describe('https://cdn.test/initiation.mp4','video/mp4'));
+});
+test('Başlık, aralık ve medya imzası aday türünü doğrular',()=> {
+  const opaque='https://cdn.test/object?id=42';
+  const filename=media.dispositionName("inline; filename=movie.bin; filename*=UTF-8''Sahne%20Bir.mp4");
+  assert.equal(filename,'Sahne Bir.mp4');
+  assert.equal(media.describe(opaque,'application/octet-stream',filename).mime,'video/mp4');
+  assert.equal(media.manifest(opaque,'application/octet-stream','master.m3u8').stream,'HLS');
+  assert.equal(media.manifest(opaque,'application/octet-stream','video.mpd').stream,'DASH');
+  assert.equal(media.responseSize(206,'4096','bytes 0-4095/340002'),340002);
+  assert.equal(media.responseSize(206,'4096','bytes 0-4095/*'),0);
+  assert.equal(media.responseSize(206,'4096','bytes 0-10/340002'),0);
+  const box=name=>Buffer.from([0,0,0,8,...Buffer.from(name)]);
+  assert.equal(media.inspectPrefix(Buffer.concat([box('styp'),box('moof')]),false),'fragment');
+  assert.equal(media.inspectPrefix(Buffer.concat([box('ftyp'),box('moov')]),true),'fragment');
+  assert.equal(media.inspectPrefix(Buffer.concat([box('ftyp'),box('moov'),box('moof'),box('mdat')]),true),'');
+  assert.equal(media.inspectPrefix(Buffer.from('#EXTM3U\n#EXT-X-TARGETDURATION:6\n'),false),'hls');
+  assert.equal(media.inspectPrefix(Buffer.from('<?xml version="1.0"?><MPD id="test">'),false),'dash');
 });
 test('Kalite başına bir varsayılan seçenek, H.264 ve sesli aday öncelikli',()=> {
   const a={height:1080,videoCodec:'av01.0.08M.08',frameRate:25,hasAudio:true};
@@ -625,6 +642,58 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
      assert.equal(candidates.find(source=>source.url===played).height,480);
      assert.equal(candidates.find(source=>source.url===other).height,undefined);
    } finally {frames=[];playerSources.clear();}
+ });
+ await check('Aynı belgedeki iki video, ilan edilen alternatif kaynaklar ve reklamı ayırma',async()=>{
+   const main='https://cdn.test/movie/main.mp4', alternative='https://cdn.test/movie/alternative.webm';
+   const ad='https://ads.test/preroll.mp4', dash='https://cdn.test/reel.mpd', blob='blob:https://site.test/player-two';
+   const from=sender(11,'two-players');
+   frames=[{frameId:11,documentId:'two-players',url:from.url}];
+   try {
+     for(const [url,type] of [[main,'video/mp4'],[ad,'video/mp4'],[dash,'application/dash+xml']])
+       handlers.headers({tabId:7,frameId:11,documentId:from.documentId,type:'media',method:'GET',statusCode:200,url,
+         responseHeaders:[{name:'Content-Type',value:type}]});
+     playerSources.set(11,{items:[{url:main,height:720,alternatives:[{url:alternative,mime:'video/webm'}]},{url:blob}]});
+     await wait();
+     const own=await message({type:'AKIS_RESOLVE',url:main,alternatives:[{url:alternative,mime:'video/webm'}],
+       otherSources:[{url:ad},{url:blob}],multiple:true},from);
+     assert.deepEqual(Array.from(own.candidates,item=>item.url).sort(),[main,alternative].sort());
+     assert.equal(own.streams.length,0);
+     const unidentified=await message({type:'AKIS_RESOLVE',url:blob,alternatives:[],otherSources:[{url:main}],multiple:true},from);
+     assert.equal(unidentified.candidates.length,0);
+     assert.equal(unidentified.streams.length,0);
+     const toolbar=await message({type:'AKIS_TAB_SOURCES',tabId:7},popup);
+     assert.equal(toolbar.candidates.find(item=>item.url===main).playerMatch,true);
+     assert.equal(toolbar.candidates.find(item=>item.url===ad).playerMatch,false);
+     assert.equal(toolbar.candidates.find(item=>item.url===dash).stream,'DASH');
+     assert.equal((await message({type:'AKIS_DOWNLOAD',tabId:7,frameId:11,documentId:'old-player',url:main,mime:'video/mp4'},popup)).ok,false);
+   } finally {frames=[];playerSources.clear();}
+ });
+ await check('Genel MIME manifesti tanınır, tek CMAF parçası elenir ve 206 toplamı korunur',async()=>{
+   const main='https://cdn.test/check/complete', fragment='https://cdn.test/check/opaque',
+     playlist='https://cdn.test/check/manifest';
+   const from=sender(12,'boundary-fixture');
+   frames=[{frameId:12,documentId:from.documentId,url:from.url}];
+   hlsBodies.set(fragment,Buffer.from([0,0,0,8,115,116,121,112,0,0,0,8,109,111,111,102]));
+   hlsBodies.set(playlist,'#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nfile.ts\n#EXT-X-ENDLIST\n');
+   const observe=(url,type,statusCode,responseHeaders,requestType='xmlhttprequest')=>handlers.headers({
+     tabId:7,frameId:12,documentId:from.documentId,url,statusCode,method:'GET',type:requestType,
+     responseHeaders:[{name:'Content-Type',value:type},...responseHeaders]});
+   try {
+     observe(fragment,'video/mp4',200,[]);
+     observe(playlist,'application/octet-stream',200,[]);
+     observe(main,'binary/octet-stream',206,[{name:'Content-Disposition',value:'inline; filename="complete.mp4"'},
+       {name:'Content-Length',value:'10'},{name:'Content-Range',value:'bytes 0-9/180000'}],'media');
+     await wait();
+     const toolbar=await message({type:'AKIS_TAB_SOURCES',tabId:7},popup);
+     assert.equal(toolbar.candidates.find(item=>item.url===playlist).stream,'HLS');
+     assert.equal(toolbar.candidates.find(item=>item.url===main).size,180000);
+     assert.ok(toolbar.candidates.every(item=>item.url!==fragment));
+     assert.equal((await message({type:'AKIS_RESOLVE',url:fragment,mime:'video/mp4',alternatives:[],multiple:false},from)).direct,null);
+     assert.equal((await message({type:'AKIS_DOWNLOAD',url:fragment,mime:'video/mp4'},from)).ok,false);
+     const sampled=hlsReads.filter(item=>[fragment,playlist].includes(item.url)&&item.options?.headers?.Range==='bytes=0-4095');
+     assert.equal(sampled.length,2);
+     assert.ok(sampled.every(item=>item.options.credentials==='omit'&&item.options.redirect==='error'));
+   } finally {frames=[];hlsBodies.delete(fragment);hlsBodies.delete(playlist);}
  });
  await check('MP4 Referer yalnızca gözlenen istek ve doğru belge için aktarılır',async()=>{
   const url='https://cdn.test/private.mp4', referer='https://video.test/vod/5';
