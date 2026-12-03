@@ -2,30 +2,33 @@
   'use strict';
   if (globalThis.biyomOverlay) { globalThis.biyomOverlay.scan(); return; }
   const overlays = new Map();
+  const dismissedVideos = new WeakSet();
+  let appearance;
   let stopped = false, scheduled = false;
   const style = `
-    :host{font-family:"Segoe UI",Arial,sans-serif;color:#16373d}
+    :host{font-family:"Segoe UI",Arial,sans-serif}
+    .panel{color:var(--ink);color-scheme:var(--scheme)}
     *{box-sizing:border-box}[hidden]{display:none!important}
     button,select{font:inherit;color:inherit}
     button{pointer-events:auto;cursor:pointer;border:1px solid transparent;background:none}
-    button:focus-visible,select:focus-visible{outline:2px solid #185f64;outline-offset:2px}
-    .trigger{display:inline-flex;align-items:center;gap:5px;min-height:34px;border-color:#d4e5e7;border-radius:10px;
-      background:#f9ffff;color:#172e36;padding:3px 11px 3px 7px;font-size:13px;font-weight:650;box-shadow:0 2px 12px #17323835}
-    .trigger:hover,.trigger[aria-expanded=true]{background:#e8f8f9}.trigger img{width:23px;height:23px;object-fit:contain}
+    button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+    .toolbar button:hover,.trigger[aria-expanded=true]{filter:brightness(var(--video-highlight))}
+    .toolbar button:active{filter:brightness(var(--video-pressed))}
+    .toolbar button:focus-visible{position:relative;z-index:1}
     .panel{position:absolute;pointer-events:auto;display:flex;flex-direction:column;gap:10px;overflow:auto;overscroll-behavior:contain;
-      padding:14px;background:linear-gradient(150deg,#f6ffff,#e4f5f7);border:1px solid #c5dde1;border-radius:18px;
-      box-shadow:0 12px 34px #17323840;font:13px/1.4 "Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
+      padding:14px;background:var(--glass);border:1px solid var(--control-line);border-radius:18px;
+      box-shadow:0 12px 34px var(--shadow);font:13px/1.4 "Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
     .panel>*{flex-shrink:0}
-    .preview{margin:0;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:#cbe1e4}
+    .preview{margin:0;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:var(--section)}
     .preview img,.preview canvas{display:block;width:100%;height:100%;object-fit:cover}
     .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
     .title{font-size:15px;line-height:1.3;font-weight:650;margin:1px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-    .close{flex:none;width:26px;height:26px;font-size:18px;line-height:1;background:#fbffff;border:1px solid #c5dde1;border-radius:8px}
-    .close:hover{background:#e0f0f3}
-    .status{font-size:11px;color:#395a60}.status:empty{display:none}
+    .close{flex:none;width:26px;height:26px;font-size:18px;line-height:1;background:var(--field);border:1px solid var(--line);border-radius:8px}
+    .close:hover{background:var(--hover)}
+    .status{font-size:11px;color:var(--muted)}.status:empty{display:none}
   `;
   const overlayStyle = new CSSStyleSheet();
-  overlayStyle.replaceSync(style + AkisMediaCards.styles);
+  overlayStyle.replaceSync(BiyomAppearance.styles + style + BiyomAppearance.buttonStyles + AkisMediaCards.styles);
   async function send(message) {
     try { return await chrome.runtime.sendMessage(message); }
     catch {
@@ -57,16 +60,30 @@
     const shadow = host.attachShadow({mode:'open'});
     shadow.adoptedStyleSheets = [overlayStyle];
     const button = document.createElement('button');
-    button.type = 'button'; button.className = 'trigger'; button.title = 'Biyom indirme seçenekleri';
+    button.type = 'button'; button.className = 'trigger biyom-video-trigger'; button.title = 'Biyom indirme seçenekleri';
     const icon = document.createElement('img');
     icon.src = chrome.runtime.getURL('icons/indir.png'); icon.alt = '';
-    button.append(icon,'İndir');
-    button.setAttribute('aria-label','İndir');
+    const label = document.createElement('span');
+    label.className = 'trigger-label';
+    button.append(icon,label);
+    button.setAttribute('aria-label','Biyom ile indir');
+    const hideTrigger = document.createElement('button');
+    hideTrigger.type = 'button'; hideTrigger.className = 'hide-trigger biyom-video-hide';
+    const cross = document.createElement('span');
+    cross.className = 'biyom-video-cross';
+    cross.setAttribute('aria-hidden','true');
+    hideTrigger.append(cross);
+    hideTrigger.title = 'Bu videodaki Biyom düğmesini sayfa yenilenene kadar gizle';
+    hideTrigger.setAttribute('aria-label',hideTrigger.title);
+    const toolbar = document.createElement('div');
+    toolbar.className = 'toolbar biyom-video-button';
+    toolbar.append(button,hideTrigger);
     const panel = document.createElement('section'); panel.className = 'panel'; panel.id = 'download-options';
     panel.setAttribute('aria-labelledby','video-title');
     button.setAttribute('aria-controls',panel.id);
-    shadow.append(button,panel);
-    const item = {host,button,panel,video,busy:false,open:false,epoch:0,refreshing:false,lastKey:''};
+    shadow.append(toolbar,panel);
+    const item = {host,toolbar,label,panel,video,busy:false,open:false,epoch:0,refreshing:false,lastKey:''};
+    applyAppearance(item);
     panel.hidden=true;
     function close(refocus=false) {
       if(!item.open)return;
@@ -74,6 +91,13 @@
       if(refocus)button.focus();
     }
     item.close=close;
+    hideTrigger.addEventListener('click',event=>{
+      if (!event.isTrusted) return;
+      event.preventDefault();event.stopPropagation();
+      dismissedVideos.add(video);
+      close();
+      host.style.setProperty('display','none','important');
+    });
     const preview=document.createElement('figure');preview.className='preview';preview.hidden=true;
     const image=document.createElement('img');image.alt='';image.referrerPolicy='no-referrer';
     const frame=document.createElement('canvas');frame.width=384;frame.height=216;frame.hidden=true;
@@ -207,6 +231,7 @@
     const youtube = AkisMedia.youtubePage(location.href);
     for (const [video,item] of overlays) {
       if (!video.isConnected) { item.observer.disconnect(); item.cleanup(); item.host.remove(); overlays.delete(video); continue; }
+      if (dismissedVideos.has(video)) { item.host.style.setProperty('display','none','important'); continue; }
       const player = youtube ? video.closest('.html5-video-player, #movie_player') : null;
       const playerRect = player?.getBoundingClientRect();
       const rect = playerRect?.width >= 180 && playerRect.height >= 100 ? playerRect : video.getBoundingClientRect();
@@ -218,7 +243,7 @@
       if (item.host.parentNode !== parent) parent.append(item.host);
       item.host.style.setProperty('display','block','important');
       const gutter=8, gap=6;
-      const width=item.button.offsetWidth, height=item.button.offsetHeight;
+      const width=item.toolbar.offsetWidth, height=item.toolbar.offsetHeight;
       const viewportWidth=document.documentElement.clientWidth;
       const viewportHeight=document.documentElement.clientHeight;
       const left=Math.max(gutter,Math.min(rect.right-width,viewportWidth-width-gutter));
@@ -239,6 +264,16 @@
     }
   }
   function schedule() { if (!scheduled && !stopped) { scheduled=true; requestAnimationFrame(layout); } }
+  function applyAppearance({host,toolbar,label}) {
+    BiyomAppearance.applyTheme(host,appearance.extensionTheme);
+    toolbar.dataset.biyomDesign = appearance.videoButtonDesign;
+    BiyomAppearance.applyButtonLabel(label,appearance.videoButtonStyle);
+  }
+  BiyomAppearance.observe(settings=>{
+    appearance = settings;
+    overlays.forEach(applyAppearance);
+    if (overlays.size) schedule();
+  });
   function scan() {
     document.querySelectorAll('video').forEach(add);
     // Some players render in an open shadow tree.
@@ -278,7 +313,9 @@
     if(sender.id!==chrome.runtime.id || message?.type!=='AKIS_OVERLAY_STATUS')return;
     scan();
     layout();
-    reply({videos:overlays.size,visible:[...overlays.values()].filter(item=>item.host.style.display==='block').length});
+    const visible = [...overlays.values()].filter(item=>item.host.style.display==='block').length;
+    const dismissed = [...overlays.keys()].filter(video=>dismissedVideos.has(video)).length;
+    reply({videos:overlays.size,visible,dismissed});
   });
   scan();
   chrome.runtime.onMessage.addListener((message,sender,reply) => {

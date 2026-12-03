@@ -1,17 +1,41 @@
-<!doctype html><html lang="tr"><meta charset="utf-8"><title>Biyom</title>
-<link rel="stylesheet" href="popup.css"><body>
-<h1><img src="icons/biyom-48.png" width="32" height="32" alt=""> Biyom</h1>
-<label><input type="checkbox" id="takeover" disabled> Tarayıcıdaki dosya indirmelerini Biyom’a öner</label>
-<p id="takeover-error" role="status" hidden></p>
-<h2 id="media-label">Bu sekmedeki medya</h2>
-<div id="sources" aria-labelledby="media-label"></div>
-<p id="status" role="status"></p>
-<p id="file-handoff-status" class="hint" hidden></p>
-<p><button id="page-files">Sayfadaki Dosyaları Seç…</button></p><p id="file-list-label">Son tarayıcı indirmeleri</p>
-<div id="file-list"></div>
-<button id="check">Uygulama bağlantısını denetle</button>
-<button id="refresh-overlay">İndir düğmesini bu sekmede yenile</button>
-<p class="hint">Oturum gereken dosyalar için indirme bağlantısına sağ tıklayın.</p>
-<script src="media.js"></script><script src="media-cards.js"></script><script src="file-preference.js"></script><script src="popup.js"></script></body></html>
-
-
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Biyom</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="appearance.js"></script>
+  <script defer src="extension-page.js"></script>
+  <script defer src="media.js"></script>
+  <script defer src="media-cards.js"></script>
+  <script defer src="file-preference.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body class="popup">
+  <header class="app-header">
+    <h1><img src="icons/biyom-48.png" width="32" height="32" alt=""> Biyom</h1>
+    <button id="open-options" class="header-button" type="button"><span aria-hidden="true">⚙</span> Ayarlar</button>
+  </header>
+  <main>
+    <section aria-labelledby="media-label">
+      <h2 id="media-label">Bu sekmedeki medya</h2>
+      <div id="sources" aria-labelledby="media-label"></div>
+    </section>
+    <section aria-labelledby="file-list-label">
+      <div class="section-heading">
+        <h2 id="file-list-label">Son tarayıcı indirmeleri</h2>
+        <button id="page-files" class="primary" type="button">Sayfadaki dosyalar…</button>
+      </div>
+      <div id="file-list" class="hint"></div>
+      <p id="file-handoff-status" class="hint" hidden></p>
+      <label class="preference"><input type="checkbox" id="takeover" disabled> Tarayıcıdaki dosya indirmelerini Biyom’a öner</label>
+      <p id="takeover-error" class="error" role="status" hidden></p>
+    </section>
+    <div class="actions">
+      <button id="check" type="button">Bağlantıyı denetle</button>
+      <button id="refresh-overlay" type="button">Video düğmesini denetle</button>
+    </div>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

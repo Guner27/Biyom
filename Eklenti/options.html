@@ -1,13 +1,69 @@
 <!doctype html>
 <html lang="tr">
-<meta charset="utf-8">
-<title>Biyom ayarları</title>
-<link rel="stylesheet" href="popup.css">
-<body>
-  <h1>Biyom ayarları</h1>
-  <label><input type="checkbox" id="takeover" disabled> Tarayıcıdaki dosya indirmelerini Biyom’a öner</label>
-  <p>Uygun dosya indirmelerinde Biyom’un kayıt penceresi açılır.</p>
-  <p id="takeover-error" role="status" hidden></p>
-  <script src="file-preference.js"></script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biyom uzantı ayarları</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="appearance.js"></script>
+  <script defer src="extension-page.js"></script>
+  <script defer src="file-preference.js"></script>
+</head>
+<body class="options">
+  <div class="settings">
+    <header class="app-header">
+      <h1><img src="icons/biyom-48.png" width="36" height="36" alt=""> Biyom uzantı ayarları</h1>
+    </header>
+    <main>
+      <section class="settings-section" aria-labelledby="appearance-title">
+        <h2 id="appearance-title">Görünüm</h2>
+        <fieldset>
+          <legend>Tema</legend>
+          <div class="segments">
+            <label><input data-appearance type="radio" name="extensionTheme" value="light">
+              <span><b class="sun" aria-hidden="true">☀</b> Açık</span></label>
+            <label><input data-appearance type="radio" name="extensionTheme" value="dark">
+              <span><b class="moon" aria-hidden="true">☾</b> Koyu</span></label>
+            <label><input data-appearance type="radio" name="extensionTheme" value="system" checked>
+              <span><b class="monitor" aria-hidden="true"></b> Sistem</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Video üzerindeki indirme düğmesi</legend>
+          <div class="segments button-options">
+            <label><input data-appearance type="radio" name="videoButtonStyle" value="icon" aria-label="Sadece ikon">
+              <span><img src="icons/indir.png" alt=""></span></label>
+            <label><input data-appearance type="radio" name="videoButtonStyle" value="short">
+              <span><img src="icons/indir.png" alt=""> İndir</span></label>
+            <label><input data-appearance type="radio" name="videoButtonStyle" value="full" checked>
+              <span><img src="icons/indir.png" alt=""> Biyom ile indir</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Düğme tasarımı</legend>
+          <div id="video-button-designs" class="button-designs"></div>
+          <template id="video-button-design-template">
+            <label class="button-design">
+              <input data-appearance type="radio" name="videoButtonDesign">
+              <span class="design-name"></span>
+              <span class="biyom-video-button" aria-hidden="true">
+                <span class="biyom-video-trigger">
+                  <img src="icons/indir.png" alt=""><span class="trigger-label"></span>
+                </span>
+                <span class="biyom-video-hide"><span class="biyom-video-cross"></span></span>
+              </span>
+            </label>
+          </template>
+        </fieldset>
+        <p id="appearance-error" class="error" role="status" hidden></p>
+      </section>
+      <section class="settings-section" aria-labelledby="downloads-title">
+        <h2 id="downloads-title">İndirmeler</h2>
+        <label class="preference"><input type="checkbox" id="takeover" disabled> Tarayıcıdaki dosya indirmelerini Biyom’a öner</label>
+        <p class="hint">Uygun dosya indirmelerinde Biyom’un kayıt penceresi açılır.</p>
+        <p id="takeover-error" class="error" role="status" hidden></p>
+      </section>
+    </main>
+  </div>
 </body>
 </html>

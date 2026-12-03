@@ -252,7 +252,10 @@ async function refreshVideoOverlay(tabId) {
   const available = statuses.flatMap(item=>item.status==='fulfilled' && item.value ? [item.value] : []);
   if (!available.length)
     return {ok:false,message:'Bu siteye erişim sağlanamadı. Biyom’un site erişimini kontrol edin ve sekmeyi yenileyin.'};
-  if (available.some(item=>item.visible>0)) return {ok:true,message:'İndir düğmesi bu sekmede hazır.'};
+  if (available.some(item=>item.visible>0)) return {ok:true,message:'Biyom düğmesi bu sekmede hazır.'};
+  const players = available.filter(item=>item.videos>0);
+  if (players.length && players.every(item=>item.dismissed===item.videos))
+    return {ok:false,message:'Video düğmeleri gizlendi. Yeniden göstermek için sayfayı yenileyin.'};
   if (available.some(item=>item.videos>0))
     return {ok:false,message:'Video bulunuyor. Oynatıcıyı görünür alana getirin ve tarayıcının video tam ekranından çıkın.'};
   return {ok:false,message:'Bu sekmede video algılanmadı. Oynatmayı başlatıp yeniden deneyin.'};
@@ -262,7 +265,7 @@ async function ensureVideoOverlay(tabId,frameId) {
   const inspect = () => chrome.tabs.sendMessage(tabId,{type:'AKIS_OVERLAY_STATUS'},{frameId});
   const status = await inspect().catch(() => null);
   if (status) return status;
-  await chrome.scripting.executeScript({target:{tabId,frameIds:[frameId]},files:['media.js','media-cards.js','content.js']});
+  await chrome.scripting.executeScript({target:{tabId,frameIds:[frameId]},files:['appearance.js','media.js','media-cards.js','content.js']});
   return inspect();
 }
 

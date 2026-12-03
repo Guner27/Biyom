@@ -69,13 +69,14 @@ test('Kart motoru doğrudan, yerel akış, HLS öncelikli ve yt-dlp yollarını 
   assert.equal(cards.describe({stream:'HLS'},{height:720,container:'mp4',videoPlaylist:'https://site.test/high.m3u8'}).engine,'biyom-first');
   assert.equal(cards.describe({stream:'DASH'},{height:720,container:'mp4',streamKey:'a'.repeat(64)}).engine,'biyom');
   assert.equal(cards.describe({stream:'DASH'},{height:720,container:'mp4',videoId:'video-1'}).engine,'yt-dlp');
-  assert.match(cards.styles,/data-engine\^=biyom.*border-right:3px solid #825535/);
+  assert.match(cards.styles,/data-engine\^=biyom.*border-right:3px solid var\(--provider\)/);
 });
 const manifest=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8'));
 test('Manifest V3 ve gerekli en az izinler',()=> {
  assert.equal(manifest.manifest_version,3); assert.equal(manifest.content_scripts[0].all_frames,true);
  assert.ok(manifest.content_scripts[0].js.indexOf('media-cards.js') < manifest.content_scripts[0].js.indexOf('content.js'));
- assert.ok(manifest.content_scripts[0].js.includes('media-cards.js'));
+ assert.ok(manifest.content_scripts[0].js.indexOf('appearance.js') >= 0);
+ assert.ok(manifest.content_scripts[0].js.indexOf('appearance.js') < manifest.content_scripts[0].js.indexOf('content.js'));
  assert.equal(manifest.permissions.includes('cookies'),false); assert.equal(manifest.permissions.includes('webRequestBlocking'),false);
 });
 const handlers={}, memory={}, calls=[], downloads=new Map(), operations=[], menus=new Map();
@@ -115,6 +116,28 @@ const sender=(frame=0,doc='doc1')=>({id:'test-id',tab:{id:7},frameId:frame,docum
 function message(request,from=sender()) { return new Promise(resolve=>{const async=handlers.message(request,from,resolve);if(!async)resolve(null);}); }
 (async()=> {
  async function check(name,fn){await fn();passed++;console.log('PASS '+name);}
+ await check('Uzantı görünümü varsayılanları, saklanan seçimler ve açık sayfalara güncelleme',async()=>{
+   let notify,load;
+   const sandbox = vm.createContext({chrome:{storage:{
+     onChanged:{addListener:listener=>{notify=listener;}},
+     local:{get:()=>new Promise(resolve=>{load=resolve;})}
+   }}});
+   vm.runInContext(fs.readFileSync(path.join(folder,'appearance.js'),'utf8'),sandbox);
+   const appearance = sandbox.BiyomAppearance;
+   const labels = visible(appearance.labels);
+   assert.deepEqual(labels,{icon:'',short:'İndir',full:'Biyom ile indir'});
+   const states=[];
+   appearance.observe(state=>states.push(visible(state)));
+   assert.deepEqual(states.at(-1),{extensionTheme:'system',videoButtonStyle:'full',videoButtonDesign:'copper'});
+   notify({extensionTheme:{newValue:'dark'},videoButtonDesign:{newValue:'mist'}},'local');
+   load({extensionTheme:'light',videoButtonStyle:'icon',videoButtonDesign:'petrol'});
+   await Promise.resolve();
+   assert.deepEqual(states.at(-1),{extensionTheme:'dark',videoButtonStyle:'icon',videoButtonDesign:'mist'});
+   notify({videoButtonStyle:{newValue:'short'}},'session');
+   assert.equal(states.at(-1).videoButtonStyle,'icon');
+   notify({videoButtonStyle:{newValue:'short'},extensionTheme:{},videoButtonDesign:{newValue:'unknown'}},'local');
+   assert.deepEqual(states.at(-1),{extensionTheme:'system',videoButtonStyle:'short',videoButtonDesign:'copper'});
+ });
  handlers.headers({tabId:7,frameId:0,documentId:'doc1',type:'media',method:'GET',statusCode:200,url:'https://cdn.test/main.mp4',responseHeaders:[{name:'Content-Type',value:'video/mp4'}]});
  await new Promise(r=>setImmediate(r));
  await check('Ağ kaynağı yakalama ve doğru video ile eşleştirme',async()=>{const r=await message({type:'AKIS_RESOLVE',url:'https://cdn.test/main.mp4'});assert.equal(r.direct.url,'https://cdn.test/main.mp4');});

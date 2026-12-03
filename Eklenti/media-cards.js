@@ -12,42 +12,49 @@
     .media-cards{min-width:0}
     .media-cards [hidden]{display:none!important}
     .media-format{display:flex;align-items:center;gap:8px;padding:0;margin:0 0 8px;border:0;border-radius:0;
-      background:transparent;color:#35585e;font-size:12px;cursor:default}
-    .media-format select{background:#fff;color:inherit;border:1px solid #c1d9dc;border-radius:7px;padding:4px 7px;cursor:pointer}
-    .media-group{border-top:1px solid #c8dee2;padding-top:8px}
+      background:transparent;color:var(--muted);font-size:12px;cursor:default}
+    .media-format select{background:var(--field);color:inherit;border:1px solid var(--control-line);border-radius:7px;padding:4px 7px;cursor:pointer}
+    .media-group{border-top:1px solid var(--line);padding-top:8px}
     .media-group+.media-group{margin-top:10px}
-    .media-group h3{font-size:11px;font-weight:650;color:#35585e;margin:0 0 6px}
+    .media-group h3{font-size:11px;font-weight:650;color:var(--muted);margin:0 0 6px}
     .media-choices{display:grid;gap:6px}
     .media-cards .choice{box-sizing:border-box;min-width:0;width:100%;display:grid;gap:4px;margin:0;padding:8px 9px;
-      text-align:left;border:1px solid #c7dde1;border-radius:9px;background:#fbffff;line-height:1.3;color:#17363d}
-    .media-cards .choice:hover{border-color:#689ca3;background:#eef7f7}
-    .media-cards .choice[data-engine^=biyom]{border-right:3px solid #825535}
-    .media-cards :is(.choice,summary,select):focus-visible{outline:2px solid #185f64;outline-offset:2px}
+      text-align:left;border:1px solid var(--line);border-radius:9px;background:var(--surface);line-height:1.3;color:var(--ink)}
+    .media-cards .choice:hover{border-color:var(--control-line);background:var(--hover)}
+    .media-cards .choice[data-engine^=biyom]{border-right:3px solid var(--provider)}
+    .media-cards :is(.choice,summary,select):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
     .choice-top{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0}
     .choice .badge{flex:none;font-size:10px;font-weight:700;letter-spacing:.035em;border-radius:5px;
-      padding:3px 5px;background:#deedf0;color:#214c52}
-    .choice[data-output=audio] .badge{background:#ede5f6;color:#563272}
+      padding:3px 5px;background:var(--format-default);color:var(--format-default-ink)}
+    .choice[data-format=mp3] .badge{background:var(--format-mp3);color:var(--format-mp3-ink)}
+    .choice[data-format=mp4] .badge{background:var(--format-mp4);color:var(--format-mp4-ink)}
+    .choice[data-format=mkv] .badge{background:var(--format-mkv);color:var(--format-mkv-ink)}
+    .choice[data-format=webm] .badge{background:var(--format-webm);color:var(--format-webm-ink)}
+    .choice[data-format=ogg] .badge{background:var(--format-ogg);color:var(--format-ogg-ink)}
+    .choice[data-output=audio]:not([data-format=mp3]) .badge{background:var(--format-mp3);color:var(--format-mp3-ink)}
     .choice-quality{font-size:13px;font-weight:700}
-    .choice-provider{color:#496267;font-size:10px;white-space:nowrap}
+    .choice-provider{color:var(--muted);font-size:10px;white-space:nowrap}
     .choice-size,.choice-fps{flex:none;font-size:11px;font-weight:600;white-space:nowrap;border-radius:5px;
       padding:2px 5px;font-variant-numeric:tabular-nums}
-    .choice-size{color:#31634e;background:#e6f3eb}
-    .choice-fps{color:#56466f;background:#f1ebf8}
-    .choice-detail{display:block;overflow-wrap:anywhere;color:#50676c;font-size:11px;font-weight:400}
+    .choice-size{color:var(--size-ink);background:var(--size-bg)}
+    .choice-fps{color:var(--fps-ink);background:var(--fps-bg)}
+    .choice-detail{display:block;overflow-wrap:anywhere;color:var(--muted);font-size:11px;font-weight:400}
     .media-alternatives{margin:3px 0 1px 7px}
-    .media-alternatives summary{width:fit-content;padding:3px 0;color:#35585e;font-size:11px;cursor:pointer}
+    .media-alternatives summary{width:fit-content;padding:3px 0;color:var(--muted);font-size:11px;cursor:pointer}
     .media-alternatives .choice{margin-top:5px}
-    .media-track-picker{margin:3px 0 4px;padding:0 7px;color:#35585e;font-size:11px}
+    .media-track-picker{margin:3px 0 4px;padding:0 7px;color:var(--muted);font-size:11px}
     .media-track-picker summary{width:fit-content;padding:4px 0;cursor:pointer}
-    .media-track-picker fieldset{max-height:116px;overflow:auto;margin:4px 0 6px;border:1px solid #c7dde1;border-radius:7px;padding:4px 6px}
+    .media-track-picker fieldset{max-height:116px;overflow:auto;margin:4px 0 6px;border:1px solid var(--line);border-radius:7px;padding:4px 6px}
     .media-track-picker legend{font-weight:650;padding:0 4px}
     .media-track-picker label{display:flex;align-items:center;gap:5px;padding:3px 0;cursor:pointer}
-    .media-track-picker input{margin:0;accent-color:#307078}
-    .media-track-automatic{border-radius:4px;padding:1px 4px;background:#ede5f6;color:#563272}
-    .media-track-picker .media-track-apply{width:auto;padding:5px 8px;font-weight:650}
-    .media-card-status{margin:7px 0 0;color:#395a60;font-size:11px}
+    .media-track-picker input{margin:0;accent-color:var(--accent)}
+    .media-track-automatic{border-radius:4px;padding:1px 4px;background:var(--selection);color:var(--accent)}
+    .media-track-picker .media-track-apply{width:auto;padding:5px 8px;font-weight:650;border:1px solid transparent;
+      border-radius:8px;background:var(--primary);color:var(--on-primary);cursor:pointer}
+    .media-track-picker .media-track-apply:hover{background:var(--primary-hover)}
+    .media-card-status{margin:7px 0 0;color:var(--muted);font-size:11px}
     .media-card-status:empty{display:none}
-    .media-provider-diagnostic{margin:6px 0 0;color:#4c6569;font-size:11px;overflow-wrap:anywhere}
+    .media-provider-diagnostic{margin:6px 0 0;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
     .media-provider-diagnostic:empty{display:none}
   `;
 
@@ -144,7 +151,7 @@
     format.addEventListener('change',() => { selectedFormat=format.value; render(); });
 
     function card(item) {
-      const button=doc.createElement('button');button.type='button';button.className='choice';button.dataset.output=item.kind;
+      const button=doc.createElement('button');button.type='button';button.className='choice';button.dataset.output=item.kind;button.dataset.format=item.format;
       button.dataset.engine=item.engine;
       button.title=engineDescriptions[item.engine];
       button.setAttribute('aria-description',button.title);

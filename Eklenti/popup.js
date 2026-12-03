@@ -78,7 +78,7 @@ document.getElementById('refresh-overlay').addEventListener('click', async event
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     const reply = await chrome.runtime.sendMessage({type:'AKIS_REFRESH_OVERLAY',tabId:tab?.id});
     status.textContent = reply.message;
-  } catch { status.textContent = 'İndir düğmesi yenilenemedi. Video sekmesini yeniden yükleyin.'; }
+  } catch { status.textContent = 'Video düğmesi denetlenemedi. Video sekmesini yeniden yükleyin.'; }
   finally { event.target.disabled = false; }
 });
 
