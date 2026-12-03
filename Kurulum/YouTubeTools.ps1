@@ -1,5 +1,5 @@
 ﻿param(
- [ValidateSet('All','YtDlp','Ffmpeg')][string]$Tool = 'All',
+ [ValidateSet('All','YtDlp','Ffmpeg','Captions')][string]$Tool = 'All',
  [switch]$Restore,
  [string]$AppDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Uygulama'),
  [switch]$IncludeNode
@@ -11,18 +11,18 @@ $app = [IO.Path]::GetFullPath($AppDirectory)
 $tools = Join-Path $app 'Araclar'
 $cache = Join-Path $app ('youtube-tools-' + [Guid]::NewGuid().ToString('N'))
 $portableNode = Join-Path $tools 'node.exe'
-if ($Tool -ne 'Ffmpeg' -and !$Restore -and !$IncludeNode) {
+if ($Tool -in @('All','YtDlp') -and !$Restore -and !$IncludeNode) {
  $node = if (Test-Path -LiteralPath $portableNode -PathType Leaf) { $portableNode } else { (Get-Command node -ErrorAction SilentlyContinue).Source }
  if (!$node) { throw 'YouTube için Node.js 22 veya üstü gerekiyor.' }
  $version = & $node -p 'process.versions.node'
  if ([int]($version.Split('.')[0]) -lt 22) { throw 'YouTube için Node.js 22 veya üstü gerekiyor.' }
 }
-function Set-ToolFiles([string]$group, [string[]]$files, [string]$source) {
+function Set-ToolFiles([string]$group, [string[]]$files, [string]$source, [string]$destinationFolder = $tools) {
  $backupRoot = Join-Path $tools ('Onceki-' + $group)
  $current = Join-Path $cache ('current-' + $group)
  New-Item -ItemType Directory -Force -Path $current,$backupRoot | Out-Null
  foreach ($name in $files) {
-  $destination = Join-Path $tools $name
+  $destination = Join-Path $destinationFolder $name
   if (!(Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) { throw "Paket dosyası eksik: $name" }
   if (Test-Path -LiteralPath $destination -PathType Leaf) {
    Copy-Item -LiteralPath $destination -Destination (Join-Path $current $name)
@@ -31,7 +31,7 @@ function Set-ToolFiles([string]$group, [string[]]$files, [string]$source) {
  $installed = @()
  try {
   foreach ($name in $files) {
-   $destination = Join-Path $tools $name
+   $destination = Join-Path $destinationFolder $name
    $incoming = Join-Path $cache ('next-' + $name)
    Copy-Item -LiteralPath (Join-Path $source $name) -Destination $incoming -Force
    if (Test-Path -LiteralPath $destination) { [IO.File]::Replace($incoming, $destination, [NullString]::Value) }
@@ -44,7 +44,7 @@ function Set-ToolFiles([string]$group, [string[]]$files, [string]$source) {
  } catch {
   foreach ($name in $installed) {
    $previous = Join-Path $current $name
-   $destination = Join-Path $tools $name
+   $destination = Join-Path $destinationFolder $name
    if (Test-Path -LiteralPath $previous) { [IO.File]::Replace($previous, $destination, [NullString]::Value) }
    elseif (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination }
   }
@@ -95,7 +95,7 @@ try {
   Set-ToolFiles 'Node' @('node.exe', 'node-LICENSE.txt') $nodeDir
  }
  if ($Restore) {
-  if ($Tool -eq 'All') { throw 'Geri yüklemek için tek bir araç seçin.' }
+  if ($Tool -notin @('YtDlp','Ffmpeg')) { throw 'Geri yüklemek için yt-dlp veya FFmpeg seçin.' }
   $files = if ($Tool -eq 'YtDlp') { @('yt-dlp.exe') } else { @('ffmpeg.exe','ffprobe.exe') }
   Set-ToolFiles $Tool $files (Join-Path $tools ('Onceki-' + $Tool))
   Write-Host 'Önceki sürüm geri yüklendi.'
@@ -130,11 +130,41 @@ try {
   }
   Set-ToolFiles 'Ffmpeg' @('ffmpeg.exe','ffprobe.exe') $binaries
  }
+ if ($Tool -in @('All','Captions')) {
+  $zip = Join-Path $cache 'CCExtractor.0.96.6_win_portable.zip'
+  $release = 'https://github.com/CCExtractor/ccextractor/releases/download/v0.96.6/CCExtractor.0.96.6_win_portable.zip'
+  $sum = 'c9b14cd356c7ada66b294426ba25c52d7654396a31b8b115b789e4d5e73f62bc'
+  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  & $curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 300 --silent --show-error --output $zip $release
+  if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) {
+   throw 'CCExtractor paketi indirilemedi veya SHA-256 doğrulaması başarısız.'
+  }
+  $unpacked = Join-Path $cache 'cc-bin'
+  New-Item -ItemType Directory -Path $unpacked | Out-Null
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+  try {
+   $files = @($archive.Entries | Where-Object {
+    $_.FullName -match '^(ccextractorwinfull\.exe|(?:av(?:codec|device|filter|format|util)-\d+|postproc-\d+|sw(?:scale|resample)-\d+|libcryptoMD|libsslMD|libgpac|msvcp140|OpenSVCDecoder|vcruntime140(?:_1)?)\.dll)$'
+   })
+   foreach ($entry in $files) {
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $unpacked $entry.Name))
+   }
+  } finally { $archive.Dispose() }
+  $binary = Join-Path $unpacked 'ccextractorwinfull.exe'
+  if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'CCExtractor komut satırı aracı pakette bulunamadı.' }
+  & $binary --version | Select-Object -First 3
+  if ($LASTEXITCODE) { throw 'CCExtractor çalıştırılamadı.' }
+  $destination = Join-Path $tools 'CCExtractor'
+  New-Item -ItemType Directory -Force -Path $destination | Out-Null
+  Set-ToolFiles 'CCExtractor' @($files | ForEach-Object { $_.Name }) $unpacked $destination
+ }
  Set-Content -LiteralPath (Join-Path $tools 'KAYNAKLAR.txt') -Encoding UTF8 -Value @(
   'Node.js: https://nodejs.org/',
   'yt-dlp: https://github.com/yt-dlp/yt-dlp',
   'FFmpeg build and corresponding sources: https://github.com/yt-dlp/FFmpeg-Builds',
   'FFmpeg: https://ffmpeg.org/',
+  'CCExtractor and corresponding sources: https://github.com/CCExtractor/ccextractor/releases/tag/v0.96.6',
   'Tools are downloaded from upstream; this Biyom package does not bundle them.'
  )
  Write-Host 'Medya araçları hazır.'

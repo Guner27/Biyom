@@ -47,6 +47,8 @@
     .media-track-picker .media-track-apply{width:auto;padding:5px 8px;font-weight:650}
     .media-card-status{margin:7px 0 0;color:#395a60;font-size:11px}
     .media-card-status:empty{display:none}
+    .media-provider-diagnostic{margin:6px 0 0;color:#4c6569;font-size:11px;overflow-wrap:anywhere}
+    .media-provider-diagnostic:empty{display:none}
   `;
 
   function codecName(value) {
@@ -101,7 +103,7 @@
   }
 
   function sourceId(source) {
-    return JSON.stringify([source.youtube?'youtube':source.stream||'file',source.url,source.tabId,source.frameId,source.documentId]);
+    return JSON.stringify([source.subtitleId?'subtitle':source.youtube?'youtube':source.stream||'file',source.subtitleId||source.url,source.tabId,source.frameId,source.documentId]);
   }
 
   function itemFor(source,option,groups) {
@@ -118,7 +120,7 @@
       key,request,sourceKey:sourceId(source),group,defaultAudio:option.defaultAudio};
   }
 
-  function createList(root,{send,onDownload,preferredFormat='mp4',onUpdate}) {
+  function createList(root,{send,onDownload,preferredFormat='mp4',onUpdate,showProviderDiagnostic=false}) {
     const doc = root.ownerDocument;
     root.classList.add('media-cards');
     const formatLabel=doc.createElement('label');formatLabel.className='format media-format';
@@ -127,6 +129,12 @@
     const list=doc.createElement('div');
     const status=doc.createElement('p');status.className='media-card-status';status.setAttribute('role','status');
     root.append(formatLabel,list,status);
+    const diagnostic=showProviderDiagnostic?doc.createElement('p'):null;
+    if (diagnostic) {
+      diagnostic.className='media-provider-diagnostic';diagnostic.setAttribute('role','status');
+      root.append(diagnostic);
+    }
+    let sourceScan='pending';
     formatLabel.hidden=true;
     let records=new Map();
     let signature='';
@@ -156,7 +164,7 @@
         provider.textContent=item.engine==='yt-dlp'?'yt-dlp':'Biyom';top.append(provider);
       }
       button.addEventListener('click',event=>onDownload(item.request,button,event));
-      if (!item.group || item.group.audio.length < 2 && item.group.subtitles.length === 0) return button;
+      if (!item.group || item.group.audio.length < 2 && !item.group.subtitles.some(track=>!track.standaloneOnly)) return button;
       const row=doc.createElement('div');
       row.append(button,trackPicker(item));
       return row;
@@ -186,7 +194,7 @@
       apply.textContent='Seçilenlerle '+item.format.toUpperCase()+' indir';
       const fields=[];
       for (const [kind,title] of [['audio','Ses dilleri'],['subtitles','Altyazılar']]) {
-        const tracks=item.group[kind] || [];
+        const tracks=(item.group[kind] || []).filter(track=>!track.standaloneOnly);
         if (!tracks.length) continue;
         const field=doc.createElement('fieldset');
         const legend=doc.createElement('legend');legend.textContent=title;field.append(legend);
@@ -247,10 +255,29 @@
       return [...items.values()];
     }
 
+    function providerDiagnostic(shown, video) {
+      if (!shown.length || shown.some(item=>item.engine!=='yt-dlp')) return '';
+      const otherFormats=[...new Set(video.filter(item=>item.engine!=='yt-dlp').map(item=>item.format.toUpperCase()))];
+      if (otherFormats.length) return 'Biyom bu sekmede '+otherFormats.join(', ')+' biçiminde seçenek buldu.';
+      const local=[...records.values()].filter(record=>record.source.provider==='biyom');
+      if (sourceScan==='pending' || local.some(record=>record.state!=='done')) return '';
+      if (sourceScan==='failed') return 'Biyom, sekmedeki medya kaynaklarını okuyamadı.';
+      if (!local.length) return 'Biyom, oynatıcıyla eşleşen indirilebilir bir video veya yayın listesi bulamadı.';
+      const reasons=[...new Set(local.map(record=>record.reply?.providerDiagnostic).filter(Boolean))];
+      if (reasons.length) return 'Biyom · '+reasons.slice(0,2).join(' ');
+      return 'Biyom, yayın kalitelerini doğrulayamadı. Uygulama bağlantısını denetleyebilirsin.';
+    }
+
     function render() {
       const items=[];
       for (const record of records.values()) {
         const source=record.source;
+        if (source.subtitleId) {
+          const {subtitleId,videoUrl,tabId,frameId,documentId}=source;
+          items.push({kind:'subtitles',format:'srt',quality:trackName(source,'Altyazı'),size:'',fps:'',detail:'',engine:'biyom',
+            key:sourceId(source),request:{type:'AKIS_SUBTITLE_DOWNLOAD',subtitleId,videoUrl,tabId,frameId,documentId}});
+          continue;
+        }
         if (!source.stream && !source.youtube) {
           items.push(itemFor(source,source));
           continue;
@@ -278,8 +305,10 @@
       status.textContent=notice || (pending ? (unique.length?'Diğer seçenekler hazırlanıyor…':'Kaliteler hazırlanıyor…') :
         unique.length ? '' : [...records.values()].find(record=>record.reply?.message)?.reply.message ||
           'Henüz indirilebilir medya bulunamadı. Videoyu oynatıp yeniden deneyin.');
+      if (diagnostic) diagnostic.textContent=providerDiagnostic(shown,video);
       const separate=separateItems(video);
-      const next=JSON.stringify([activeFormat,videoFormats,shown,audio,separate]);
+      const observedSubtitles=unique.filter(item=>item.kind==='subtitles');
+      const next=JSON.stringify([activeFormat,videoFormats,shown,audio,separate,observedSubtitles]);
       if (next===signature) return;
       signature=next;
       if (JSON.stringify([...format.options].map(option=>option.value))!==JSON.stringify(videoFormats)) {
@@ -312,7 +341,7 @@
         }
       }
       const sounds=[...audio,...separate.filter(item=>item.kind==='audio')];
-      const subtitles=separate.filter(item=>item.kind==='subtitles');
+      const subtitles=[...separate.filter(item=>item.kind==='subtitles'),...observedSubtitles];
       if (sounds.length) section('Ses').append(...sounds.map(card));
       if (subtitles.length) section('Altyazılar').append(...subtitles.map(card));
       if (separate.length) {
@@ -344,7 +373,8 @@
       reset(text='') {
         records=new Map();trackChoices.clear();notice=text;render();
       },
-      setSources(sources) {
+      setSources(sources, scan='complete') {
+        sourceScan=scan;
         const next=new Map();
         for (const source of sources) {
           const providers=source.stream?(source.nativeOnly?['biyom']:['biyom','yt-dlp']):[undefined];

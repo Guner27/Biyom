@@ -6,8 +6,8 @@ using System.Text.Json;
 
 namespace Biyom.Bridge;
 
-public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "");
-public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null);
+public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "", int SubtitleBytes = 0);
+public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null, string? ProviderDiagnostic = null);
 public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "", string TrackGroup = "", string DefaultAudio = "");
 
 public static class Protocol
@@ -16,7 +16,7 @@ public static class Protocol
     public const string HostName = "com.akis.download";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static bool WaitsForDownloadConfirmation(string action) =>
-        action is "offer-file" or "offer-image" or "download" or "download-youtube" or "download-stream";
+        action is "offer-file" or "offer-image" or "download-subtitle" or "download" or "download-youtube" or "download-stream";
     public static string DataDirectory
     {
         get
@@ -66,6 +66,17 @@ public static class Protocol
              !TryFileUri(request.HlsVideoPlaylist, out _) ||
              request.HlsAudioPlaylist != "" && !TryFileUri(request.HlsAudioPlaylist, out _)))
             throw new ArgumentException("HLS yayın seçimi geçersiz.");
+        if (request.Action == "download-subtitle")
+        {
+            if (!TryFileUri(request.Url, out var targetSubtitle) || !TryFileUri(request.SourcePage, out var subtitlePage) ||
+                targetSubtitle!.Fragment.Length != 0 || subtitlePage!.Scheme == "https" && targetSubtitle.Scheme != "https" ||
+                request.Mime is not ("vtt" or "srt" or "ttml") || request.Container != "srt" || request.Cookie != "" ||
+                request.SubtitleBytes is < 0 or > 4 * 1024 * 1024 || request.Title is null || request.Title.Length > 512 ||
+                !Guid.TryParse(request.RequestId, out _))
+                throw new ArgumentException("Oynatıcı altyazısı geçersiz.");
+            return;
+        }
+        if (request.SubtitleBytes != 0) throw new ArgumentException("Beklenmeyen altyazı boyutu.");
         if (request.Action == "offer-image")
         {
             if (request.Url is not ("blob:" or "data:") || !BrowserImage.IsMime(request.Mime) ||

@@ -55,8 +55,8 @@ tr.LaunchBiyom=Biyom’u aç
 en.LaunchBiyom=Launch Biyom
 tr.DesktopShortcut=Masaüstü kısayolu oluştur
 en.DesktopShortcut=Create a desktop shortcut
-tr.PackageInfo=Biyom, tarayıcı köprüsü ve medya araçları bu sihirbazla kurulur. İlk kurulumda yt-dlp, FFmpeg ve Node.js için internet bağlantısı gerekir.
-en.PackageInfo=This wizard sets up Biyom, the browser bridge and the media tools. First-time setup needs an internet connection for yt-dlp, FFmpeg and Node.js.
+tr.PackageInfo=Biyom, tarayıcı köprüsü ve medya araçları bu sihirbazla kurulur. İlk kurulumda yt-dlp, FFmpeg, Node.js ve CCExtractor için internet bağlantısı gerekir.
+en.PackageInfo=This wizard sets up Biyom, the browser bridge and the media tools. First-time setup needs an internet connection for yt-dlp, FFmpeg, Node.js and CCExtractor.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
@@ -125,7 +125,8 @@ begin
   Result := '';
   ToolDir := ExpandConstant('{app}\Araclar\');
   CopyMedia := not (FileExists(ToolDir + 'node.exe') and FileExists(ToolDir + 'yt-dlp.exe')
-    and FileExists(ToolDir + 'ffmpeg.exe') and FileExists(ToolDir + 'ffprobe.exe'));
+    and FileExists(ToolDir + 'ffmpeg.exe') and FileExists(ToolDir + 'ffprobe.exe')
+    and FileExists(ToolDir + 'CCExtractor\ccextractorwinfull.exe'));
   if not CopyMedia then
     exit;
 

@@ -162,8 +162,10 @@ public static partial class StreamManifest
         internal (MediaTrackGroup? Group, string DefaultAudio) ExtraOptions(Choice choice)
         {
             var (sounds, captions) = ExtraRenditions();
-            if (sounds.Length == 0 && captions.Length == 0) return (null, "");
-            return (new("dash", sounds.Select(track => track.Option).ToArray(), captions.Select(track => track.Option).ToArray()),
+            var embedded = CaptionDescriptors(choice);
+            if (sounds.Length == 0 && captions.Length == 0 && embedded.Length == 0) return (null, "");
+            string group = embedded.Length == 0 ? "dash" : MediaSelection.Key("dash-cea", string.Join(',', embedded.Select(track => track.Option.Id)));
+            return (new(group, sounds.Select(track => track.Option).ToArray(), [..captions.Select(track => track.Option), ..embedded.Select(track => track.Option)]),
                 sounds.FirstOrDefault(track => track.Representation == choice.AudioId)?.Option.Id ?? "");
         }
 
@@ -208,8 +210,33 @@ public static partial class StreamManifest
             return new(option, id, format, direct);
         }
 
+        private EmbeddedCaption[] CaptionDescriptors(Choice choice)
+        {
+            var (set, representation) = representations.Single(row => Attr(row.Representation, "id") == choice.VideoId);
+            var descriptors = Elements(set, "Accessibility").Concat(Elements(representation, "Accessibility"));
+            var captions = new List<EmbeddedCaption>();
+            foreach (var descriptor in descriptors)
+            {
+                string? scheme = Attr(descriptor, "schemeIdUri");
+                if (scheme is not ("urn:scte:dash:cc:cea-608:2015" or "urn:scte:dash:cc:cea-708:2015")) continue;
+                bool modern = scheme == "urn:scte:dash:cc:cea-708:2015";
+                string value = Attr(descriptor, "value") ?? "";
+                foreach (Match match in Regex.Matches(value, modern
+                    ? @"(?:^|[;,])\s*(?<channel>[0-9]{1,2})=lang:(?<lang>[A-Za-z]{3})(?=\s*[,;]|$)"
+                    : @"(?:^|;)\s*(?<channel>CC[1-4])=(?<lang>[A-Za-z]{3})(?=\s*;|$)"))
+                {
+                    string service = (modern ? "SERVICE" : "") + match.Groups["channel"].Value;
+                    if (ValidCaptionService(service))
+                        captions.Add(CreateCaption("dash:" + match.Groups["lang"].Value, service, match.Groups["lang"].Value, ""));
+                }
+            }
+            return captions.DistinctBy(track => track.Option.Id).Take(24).ToArray();
+        }
+
         private StreamPlan SelectedPlan(Choice choice, StreamPiece[] video, MediaSelection selection, bool standalone)
         {
+            var embedded = SelectedCaption(CaptionDescriptors(choice), selection, standalone);
+            if (embedded is not null) return EmbeddedPlan(embedded, video, false, seconds);
             var (sounds, captions) = ExtraRenditions();
             var audio = Find(selection.Audio, sounds);
             if (!standalone && audio.Length == 0 && choice.AudioId != "")

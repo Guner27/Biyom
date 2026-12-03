@@ -294,6 +294,7 @@
   "Önceki liste okunamadı. Liste dosyası korunuyor.": "Could not read the previous list. The list file has been kept.",
   "Biyom zaten açık. Sistem tepsisinden pencereyi açabilirsiniz.": "Biyom is already open. Open its window from the system tray.",
   "Ses zaman damgaları düzenleniyor": "Adjusting audio timestamps",
+  "Gömülü altyazı çıkarılıyor": "Extracting closed captions",
   "Ses ve altyazılar ekleniyor": "Adding audio and subtitles",
   "Tarayıcı görseli": "Browser image",
   "Tarayıcı görseli artık kullanılamıyor.": "The browser image is no longer available.",

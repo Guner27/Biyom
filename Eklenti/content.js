@@ -37,6 +37,12 @@
     const source = [...video.querySelectorAll('source')].find(s => s.src === url);
     return {url,mime:source?.type || ''};
   }
+  const activeSubtitleTimes=new WeakMap();
+  function activeSubtitles(video) {
+    return [...(video.textTracks || [])].filter(track=>track.mode==='showing' && ['subtitles','captions'].includes(track.kind))
+      .slice(0,8).map(track=>({url:[...video.querySelectorAll('track[src]')].find(element=>element.track===track)?.src || '',
+        language:track.language,label:track.label,started:activeSubtitleTimes.get(track) || 0}));
+  }
   function mediaTitle(video) {
     const title = video.getAttribute('title')?.trim() || document.title.trim().replace(/^\(\d+\)\s*/, '').replace(/\s*-\s*YouTube$/i, '');
     return title || 'Video';
@@ -101,6 +107,16 @@
     }
     const previewLoaded=()=>{if(item.open)updatePreview();};
     const qualityLoaded=()=>{if(item.open)void refresh();};
+    function captionsChanged() {
+      for (const track of video.textTracks || []) {
+        if (track.mode==='showing') {
+          if (!activeSubtitleTimes.has(track)) activeSubtitleTimes.set(track,Date.now());
+        } else activeSubtitleTimes.delete(track);
+      }
+      qualityLoaded();
+    }
+    video.textTracks?.addEventListener('change',captionsChanged);
+    video.textTracks?.addEventListener('addtrack',captionsChanged);
     video.addEventListener('loadeddata',previewLoaded);
     video.addEventListener('loadedmetadata',qualityLoaded);
     const choices=document.createElement('div');
@@ -139,12 +155,12 @@
         if (page) {
           const native = linked ? [{...linked,nativeOnly:true}] : result.direct && !result.direct.stream &&
             result.direct.url===selected.url ? [{...result.direct,height:video.videoHeight}] : [];
-          cards.setSources([...native,...youtube]);
+          cards.setSources([...native,...youtube,...(result.subtitles || [])]);
           return;
         }
         const files=(result.candidates||[]).map(file=>file.url===video.currentSrc && video.videoHeight>0 ?
           {...file,height:video.videoHeight} : file);
-        cards.setSources([...files,...(linked?[linked,...streams.filter(stream=>stream!==linked)]:streams)]);
+        cards.setSources([...files,...(linked?[linked,...streams.filter(stream=>stream!==linked)]:streams),...(result.subtitles || [])]);
       } finally {
         item.refreshing=false;
         if (item.open && epoch!==item.epoch) void refresh();
@@ -152,6 +168,7 @@
     }
     item.refresh=refresh;
     overlays.set(video,item);
+    captionsChanged();
 
     async function download(request,button,event) {
       if (!event.isTrusted || item.busy) return;
@@ -178,6 +195,8 @@
       document.removeEventListener('pointerdown',outside,true);
       video.removeEventListener('loadeddata',previewLoaded);
       video.removeEventListener('loadedmetadata',qualityLoaded);
+      video.textTracks?.removeEventListener('change',captionsChanged);
+      video.textTracks?.removeEventListener('addtrack',captionsChanged);
     };
     const observer = new ResizeObserver(schedule); observer.observe(video); item.observer=observer;
   }
@@ -250,7 +269,7 @@
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if (sender.id!==chrome.runtime.id || message?.type!=='AKIS_PLAYER_SOURCES') return;
     const items=[...overlays.keys()].filter(video=>video.isConnected && /^(?:https?:\/\/|blob:)/i.test(video.currentSrc))
-      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight,
+      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight,activeSubtitles:activeSubtitles(video),
         subtitles:[...video.querySelectorAll('track[src]')].filter(track=>['subtitles','captions'].includes(track.kind))
           .slice(0,8).map(track=>({url:track.src,label:track.label,language:track.srclang}))}));
     reply({items});

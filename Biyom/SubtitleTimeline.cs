@@ -48,6 +48,59 @@ internal static class SubtitleTimeline
         await WriteAsync(output, cues, token);
     }
 
+    internal static async Task<string> PreparePageSubtitleAsync(string input, string format, string work, CancellationToken token)
+    {
+        if (format == "ttml")
+        {
+            string prepared = Path.Combine(work, "subtitle-prepared.vtt");
+            await WriteTtmlAsync(input, prepared, token);
+            return prepared;
+        }
+        string text = await ReadAsync(input, token);
+        if (format == "vtt")
+        {
+            var (cues, _, transportTime) = ParseVtt(text);
+            if (transportTime.HasValue)
+                throw new InvalidDataException("Kaynak, tek başına bir altyazı yerine HLS altyazı parçası içeriyor.");
+            if (cues.Count == 0) throw new InvalidDataException("Altyazıda gösterilebilir satır bulunamadı.");
+        }
+        else
+        {
+            foreach (var (_, start, end) in ParseSrt(text))
+                if (end <= start) throw new InvalidDataException("SRT altyazısının zaman aralığı geçersiz.");
+        }
+        return input;
+    }
+
+    internal static async Task WriteCeaSrtAsync(string input, string output, CancellationToken token)
+    {
+        var captions = ParseSrt(await ReadAsync(input, token)).ToArray();
+        await using var writer = new StreamWriter(output, false, new UTF8Encoding(false));
+        int index = 0;
+        foreach (var (lines, start, end) in captions)
+        {
+            token.ThrowIfCancellationRequested();
+            // CCExtractor can emit window initialization events at the first timestamp.
+            if (end <= start && start <= .001 && end <= .001 && index == 0) continue;
+            if (end <= start) throw new InvalidDataException("CEA altyazısının zaman aralığı geçersiz.");
+            await writer.WriteLineAsync($"{++index}\n{string.Join('\n', lines.Skip(1))}\n".AsMemory(), token);
+        }
+        if (index == 0) throw new InvalidDataException("Seçilen CEA kanalında oynatılabilir altyazı bulunamadı.");
+    }
+
+    private static IEnumerable<(string[] Lines, double Start, double End)> ParseSrt(string text)
+    {
+        foreach (string block in Regex.Split(text.Trim(), @"\n[ \t]*\n"))
+        {
+            var lines = block.Split('\n');
+            if (lines.Length < 3 || !int.TryParse(lines[0].Trim(), out _) ||
+                Timing.Match(lines[1].Replace(',', '.')) is not { Success: true } match ||
+                !lines.Skip(2).Any(line => !string.IsNullOrWhiteSpace(line)))
+                throw new InvalidDataException("SRT altyazısının bir satırı eksik veya geçersiz.");
+            yield return (lines, ReadTime(match.Groups["start"].Value), ReadTime(match.Groups["end"].Value));
+        }
+    }
+
     internal static async Task ValidateVttAsync(string path, CancellationToken token)
     {
         if (ParseVtt(await ReadAsync(path, token)).Cues.Count == 0)

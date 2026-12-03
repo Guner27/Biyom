@@ -28,6 +28,8 @@ public sealed partial class DownloadEngine
         job.Refresh();
         var plan = await StreamManifest.ResolveAsync(job.Url, job.StreamMime, job.StreamKey, job.VideoHeight, job.Container,
             job.HlsVideoPlaylist, job.HlsAudioPlaylist, FetchManifestAsync, token, job.SelectedMediaTracks);
+        string captionService = plan.Tracks.Length == 1 ? plan.Tracks[0].CaptionService : "";
+        if (captionService.Length > 0) CaptionExtractor.Tool(toolsRoot);
 
         // A changed manifest must never be assembled with pieces from an older version.
         var tracks = plan.Tracks.Select((track, index) =>
@@ -97,6 +99,17 @@ public sealed partial class DownloadEngine
             inputs.Add(await PrepareStreamInputAsync(work, tracks[index], index, videoStart, plan.DurationSeconds, token));
             if (index == 0 && job.SelectedMediaTracks is not null && (!standalone || tracks[0].Track.Kind == "clock"))
                 videoStart = await MediaMux.StartAsync(toolsRoot, inputs[0], token);
+        }
+
+        if (captionService.Length > 0)
+        {
+            job.TransferStage = "Gömülü altyazı çıkarılıyor";
+            job.Refresh();
+            await CaptionExtractor.ExtractAsync(toolsRoot, work, inputs.Single(), captionService, output, token);
+            await MediaMux.ValidateStandaloneAsync(toolsRoot, output, "subtitle", token);
+            token.ThrowIfCancellationRequested();
+            YoutubeDownload.Publish(job, output, checkpoint);
+            return;
         }
 
         job.TransferStage = plan.RequiresAudio ? "Ses ve görüntü birleştiriliyor" : "Video biçimi hazırlanıyor";
@@ -271,6 +284,12 @@ public sealed partial class DownloadEngine
                     throw new IOException("Sunucu yayın parçası yerine beklenmeyen bir içerik döndürdü.");
 
                 long? expected = piece.Length ?? headers.ContentLength;
+                if (entry.ObservedBytes > 0)
+                {
+                    if (expected is { } available && available != entry.ObservedBytes)
+                        throw new InvalidDataException("Altyazının boyutu tarayıcıda gözlenen dosyayla eşleşmiyor.");
+                    expected = entry.ObservedBytes;
+                }
                 if (expected == 0 || piece.Length.HasValue && headers.ContentLength is { } length && length != expected)
                     throw new IOException("Yayın parçasının boyutu beklenen aralıkla eşleşmiyor.");
                 long written = 0;
@@ -385,7 +404,7 @@ public sealed partial class DownloadEngine
         }
     }
 
-    private sealed record MediaPiece(int Index, StreamPiece Piece, string Path, string SubtitleFormat);
+    private sealed record MediaPiece(int Index, StreamPiece Piece, string Path, string SubtitleFormat, int ObservedBytes = 0);
     private sealed class MediaPieces(StreamTrack track, MediaPiece[] pieces)
     {
         public StreamTrack Track { get; } = track;

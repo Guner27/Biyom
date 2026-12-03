@@ -101,7 +101,7 @@ const chrome={
  storage:{local:{get:async()=>({takeoverFiles:takeover})},session:{get:async key=>key===null?{...memory}:{[key]:memory[key]},set:async data=>Object.assign(memory,data),remove:async keys=>{for(const key of keys)delete memory[key];}}},
  webNavigation:{getFrame:async({frameId})=>frames.find(frame=>frame.frameId===frameId)||navigation,getAllFrames:async()=>frames,
   onCommitted:{addListener:fn=>handlers.committed=fn},onHistoryStateUpdated:{addListener:fn=>handlers.history=fn}},
- webRequest:{onSendHeaders:{addListener:fn=>handlers.sendHeaders=fn},onHeadersReceived:{addListener:fn=>{const previous=handlers.headers;handlers.headers=details=>{previous?.(details);fn(details);};}},onBeforeRequest:{addListener:fn=>handlers.before=fn}}
+ webRequest:{onCompleted:{addListener:fn=>handlers.subtitleCompleted=fn},onSendHeaders:{addListener:fn=>handlers.sendHeaders=fn},onHeadersReceived:{addListener:fn=>{const previous=handlers.headers;handlers.headers=details=>{previous?.(details);fn(details);};}},onBeforeRequest:{addListener:fn=>handlers.before=fn}}
 };
 const worker=vm.createContext({chrome,URL,crypto:require('node:crypto').webcrypto,console,Date,Map,Set,
   TextEncoder,TextDecoder,AbortController,AbortSignal,btoa,setTimeout,clearTimeout,fetch:async (url,options)=>{
@@ -341,7 +341,7 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   const root=new Element('root');root.ownerDocument={createElement:tag=>new Element(tag)};
   const tr={id:'audio-tr',label:'Türkçe'}, en={id:'audio-en',label:'English'};
   const sub={id:'manual:tr',label:'Türkçe'}, auto={id:'auto:tr',label:'Türkçe',automatic:true};
-  const group={id:'choices',audio:[tr,en],subtitles:[sub,auto]};
+  const group={id:'choices',audio:[tr,en],subtitles:[sub,auto,{id:'cea:s1',label:'CEA-708 SERVICE1',standaloneOnly:true}]};
   const option={height:1080,label:'1080p',videoId:'137',audioId:'audio-tr',trackGroup:group.id,defaultAudio:tr.id};
   let result;
   cards.createList(root,{send:async()=>({ok:true,options:['mp4','mkv'].map(container=>({...option,container})),trackGroups:[group]}),
@@ -365,18 +365,40 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   const native={height:720,label:'720p',container:'mp4',streamKey:'c'.repeat(64),trackGroup:'standalone'};
   const alternative={height:720,label:'720p',container:'mp4',videoId:'hls-v',audioId:'hls-a'};
   cards.createList(providerPanel,{send:({provider})=>provider==='biyom'?Promise.resolve({ok:true,options:[native],
-   trackGroups:[{id:'standalone',audio:[tr],subtitles:[sub]}]}):secondary,
+   trackGroups:[{id:'standalone',audio:[tr],subtitles:[sub,{id:'cea:s1',label:'CEA-708 SERVICE1',standaloneOnly:true}]}]}):secondary,
    onDownload:request=>{result=request;}}).setSources([{stream:'HLS',url:'https://cdn.test/dual.m3u8'}]);
   await wait();
-  assert.equal(walk(providerPanel).filter(el=>el.className==='choice-provider').length,3);
+  assert.equal(walk(providerPanel).filter(el=>el.className==='choice-provider').length,4);
   finishSecondary({ok:true,options:[alternative]});
   await wait();
   const choices=walk(providerPanel).filter(el=>el.className==='choice');
-  assert.deepEqual(choices.map(el=>walk(el).find(node=>node.className==='choice-provider').textContent),['Biyom','yt-dlp','Biyom','Biyom']);
+  assert.deepEqual(choices.map(el=>walk(el).find(node=>node.className==='choice-provider').textContent),['Biyom','yt-dlp','Biyom','Biyom','Biyom']);
   choices[0].events.click({});assert.equal(result.streamKey,native.streamKey);
   choices[1].events.click({});assert.equal(result.videoId,alternative.videoId);
   choices[2].events.click({});assert.equal(result.container,'mka');assert.deepEqual(visible(result.mediaTracks.audio),[tr.id]);
   choices[3].events.click({});assert.equal(result.container,'srt');assert.deepEqual(visible(result.mediaTracks.subtitles),[sub.id]);
+  choices[4].events.click({});assert.equal(result.container,'srt');assert.deepEqual(visible(result.mediaTracks.subtitles),['cea:s1']);
+
+  const diagnostics=new Element('root');diagnostics.ownerDocument=root.ownerDocument;
+  let nativeReply={ok:false,providerDiagnostic:'Yayın listesi alınamadı (HTTP 403).'};
+  const diagnosticCards=cards.createList(diagnostics,{showProviderDiagnostic:true,onDownload:request=>{result=request;},
+   send:async({provider})=>provider==='biyom'?nativeReply:{ok:true,options:[alternative]}});
+  const hint=()=>walk(diagnostics).find(el=>el.className==='media-provider-diagnostic').textContent;
+  diagnosticCards.setSources([{youtube:true,url:'https://www.youtube.com/watch?v=BiyomSubs01'}],'pending');
+  await wait();assert.equal(hint(),'');
+  diagnosticCards.setSources([{youtube:true,url:'https://www.youtube.com/watch?v=BiyomSubs01'}]);
+  await wait();assert.match(hint(),/kayna|yayın listesi/i);
+  const stream=[{stream:'HLS',url:'https://cdn.test/dual.m3u8'}];
+  diagnosticCards.setSources(stream);
+  await wait();assert.match(hint(),/HTTP 403/);
+  nativeReply={ok:true,options:[{...native,container:'mkv'}]};
+  diagnosticCards.reset();diagnosticCards.setSources(stream);
+  await wait();assert.match(hint(),/MKV/);
+  diagnosticCards.setSources([...stream,{subtitleId:'a'.repeat(64),videoUrl:'blob:https://site.test/test',label:'Türkçe'}]);
+  const popupNodes=walk(diagnostics);
+  assert.equal(popupNodes.filter(element=>element.tag==='h3').at(-1).textContent,'Altyazılar');
+  popupNodes.find(element=>element.className==='choice' && walk(element).some(child=>child.textContent==='Türkçe')).events.click({});
+  assert.equal(result.type,'AKIS_SUBTITLE_DOWNLOAD');
  });
  await check('YouTube çoklu ses ve otomatik altyazı seçimini MKV olarak iletir',async()=>{
   const url='https://www.youtube.com/watch?v=BiyomSubs01';
@@ -513,6 +535,32 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.equal((await message(request,from)).ok,false);
   } finally {frames=[];playerSources.clear();}
  });
+ await check('Yalnız oynatılan videonun etkin ve tamamlanmış altyazısı SRT olarak aktarılır',async()=>{
+  const videoUrl='blob:https://site.test/current-video', from=sender(12,'observed-sub');
+  const player={url:videoUrl,activeSubtitles:[{label:'Türkçe',language:'tr',started:Date.now()}]};
+  frames=[{frameId:12,documentId:from.documentId,url:from.url}];playerSources.set(12,{items:[player]});
+  const observe=(url,statusCode=200,documentId=from.documentId)=>handlers.subtitleCompleted({tabId:7,frameId:12,documentId,url,statusCode,method:'GET',
+   responseHeaders:[{name:'Content-Type',value:'text/vtt'},{name:'Content-Length',value:'240'}]});
+  const captured=[];chrome.runtime.sendNativeMessage=async(_host,request)=>{captured.push(request);return {ok:true};};
+  try {
+   observe('https://cdn.test/other.tr.vtt',200,'another-document');
+   observe('https://cdn.test/incomplete.tr.vtt',206);
+   observe('https://cdn.test/seg-1.vtt');
+   await wait();
+   assert.equal((await message({type:'AKIS_RESOLVE',url:videoUrl},from)).subtitles.length,0);
+   observe('https://cdn.test/caption.tr.vtt');await wait();
+   const result=await message({type:'AKIS_RESOLVE',url:videoUrl},from);
+   assert.equal(result.subtitles.length,1);assert.equal(result.subtitles[0].label,'Türkçe');
+   assert.equal(result.subtitles[0].entry,undefined);
+   assert.equal((await message({type:'AKIS_TAB_SOURCES',tabId:7},popup)).subtitles.length,1);
+   const request={type:'AKIS_SUBTITLE_DOWNLOAD',videoUrl,subtitleId:result.subtitles[0].subtitleId};
+   assert.equal((await message(request,from)).ok,true);
+   assert.equal(captured[0].action,'download-subtitle');assert.equal(captured[0].subtitleBytes,240);
+   assert.equal(captured[0].url,'https://cdn.test/caption.tr.vtt');
+   player.activeSubtitles=[];
+   assert.equal((await message(request,from)).ok,false);
+  }finally{frames=[];playerSources.clear();handlers.removed(7);await wait();}
+ });
  await check('Eksik çözünürlüklü HLS ana listesi yerel çözümleyicide tamamlanır',async()=>{
   const url='https://cdn.test/partial-quality/master.m3u8', selected='https://cdn.test/partial-quality/high.m3u8';
   hlsBodies.set(url,[
@@ -630,7 +678,7 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.deepEqual(received,[first,second]);
     handlers.removed(tabId);
     await wait();
-    assert.ok(!memory['akis-quality-cache-v7'].some(([key])=>key.startsWith('42:')));
+    assert.ok(!memory['akis-quality-cache-v9'].some(([key])=>key.startsWith('42:')));
   } finally {resolveFirst(firstResult);navigation=null;tabUrl='https://site.test/page';}
  });
  await check('Başarısız arka plan sorgusu menüden yeniden denenebilir',async()=>{

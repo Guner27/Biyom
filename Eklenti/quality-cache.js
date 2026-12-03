@@ -1,6 +1,6 @@
 /* Share one yt-dlp lookup between navigation, the player panel and the toolbar. */
 (() => {
-  const storageKey = 'akis-quality-cache-v7';
+  const storageKey = 'akis-quality-cache-v9';
   const ttl = 5 * 60 * 1000;
 
   function create(inspect, storage) {

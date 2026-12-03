@@ -161,18 +161,19 @@ public partial class MainWindow : Window
         {
             bool youtube = request?.Action == "download-youtube";
             bool stream = request?.Action == "download-stream";
-            bool media = youtube || stream || request?.Action == "download";
+            bool subtitle = request?.Action == "download-subtitle";
+            bool media = youtube || stream || subtitle || request?.Action == "download";
             bool browserImage = request?.Action == "offer-image";
             bool image = browserImage || request is { Action: "offer-file", Mime: "image/*" };
             int imageLength = browserImage ? request!.ImageLength : 0;
             string extension = browserImage ? DownloadEngine.BrowserImageExtension(request!.Mime) : "";
-            string name = browserImage ? "görsel" + extension : media ? MediaName(request!, youtube || stream) : request?.FileName ?? "";
+            string name = browserImage ? "görsel" + extension : media ? MediaName(request!, youtube || stream || subtitle) : request?.FileName ?? "";
             string format = request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
                 request is { Container: "mka" } ? "MKA · Ses" : request is { Container: "srt" } ? "SRT · Altyazı" :
                 youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {(request.Height > 0 ? $"{request.Height}p" : "Kaynak kalitesi")}" : "";
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
-                requiredExtension: youtube || stream ? "." + request!.Container : extension, formatDescription: format,
+                requiredExtension: youtube || stream || subtitle ? "." + request!.Container : extension, formatDescription: format,
                 image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength);
             downloadDialog = dialog;
             GuardSettingsInput(dialog);
@@ -193,7 +194,8 @@ public partial class MainWindow : Window
                 SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? dialog.Address : "",
                 Cookie = media ? "" : request?.Cookie ?? "", NeedsSession = !media && request?.Cookie.Length > 0,
                 Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "",
-                Youtube = youtube, StreamMime = stream ? request!.Mime : "", VideoHeight = request?.Height ?? 0,
+                Youtube = youtube, StreamMime = stream ? request!.Mime : "",
+                SubtitleFormat = subtitle ? request!.Mime : "", SubtitleBytes = subtitle ? request!.SubtitleBytes : 0, VideoHeight = request?.Height ?? 0,
                 AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv",
                 VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", SelectedMediaTracks = request?.MediaTracks, StreamKey = request?.StreamKey ?? "",
                 HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
@@ -314,6 +316,7 @@ public partial class MainWindow : Window
                     await YoutubeDownload.RunAsync(j, cts.Token, SaveState);
                 }
             }
+            else if (j.SubtitleFormat.Length > 0) await engine.RunPageSubtitleAsync(j, AppContext.BaseDirectory, cts.Token, SaveState);
             else if (j.UsesMediaTool) await YoutubeDownload.RunAsync(j, cts.Token, SaveState);
             else await engine.RunAsync(j, cts.Token, SaveState);
         }

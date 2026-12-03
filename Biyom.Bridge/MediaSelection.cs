@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Biyom.Bridge;
 
-public sealed record MediaTrackOption(string Id, string Label, string Language = "", bool Automatic = false);
+public sealed record MediaTrackOption(string Id, string Label, string Language = "", bool Automatic = false, bool StandaloneOnly = false);
 public sealed record MediaTrackGroup(string Id, MediaTrackOption[] Audio, MediaTrackOption[] Subtitles);
 
 public sealed record PageSubtitle(string Id, string Url, string Label, string Language = "");

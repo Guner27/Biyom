@@ -35,7 +35,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public string StreamKey { get; set; } = "";
     public string HlsVideoPlaylist { get; set; } = "";
     public string HlsAudioPlaylist { get; set; } = "";
-    [JsonIgnore] public bool UsesMediaTool => Youtube || StreamMime.Length > 0;
+    public string SubtitleFormat { get; set; } = "";
+    public int SubtitleBytes { get; set; }
+    [JsonIgnore] public bool UsesMediaTool => Youtube || StreamMime.Length > 0 || SubtitleFormat.Length > 0;
     [JsonIgnore] internal string TransferStage { get; set; } = "";
     [JsonIgnore] internal bool IsProcessing { get; set; }
     [JsonIgnore] internal double? ProcessingPercent { get; set; }

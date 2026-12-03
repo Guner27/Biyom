@@ -35,7 +35,7 @@
       const item = attributes(line);
       const uri = playlistUrl(item.URI,base);
       if (uri) children.add(uri);
-      if (item.TYPE === 'SUBTITLES' && uri) hasExtraTracks=true;
+      if (item.TYPE === 'SUBTITLES' && uri || item.TYPE === 'CLOSED-CAPTIONS' && item['INSTREAM-ID']) hasExtraTracks=true;
       if (item.TYPE !== 'AUDIO' || !item['GROUP-ID']) continue;
       const group = media.get(item['GROUP-ID']) || [];
       if (!item.URI || uri) group.push({uri,language:item.LANGUAGE || item.NAME || '',preferred:item.DEFAULT === 'YES'});

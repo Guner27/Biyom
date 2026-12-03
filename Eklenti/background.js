@@ -15,6 +15,7 @@ const hls = AkisHls.catalog(scope => {
 });
 const referrers = new Map();
 const mediaUrls = ['http://*/*','https://*/*'];
+importScripts('subtitles.js');
 
 function captureReferer(details) {
   if (details.tabId < 0 || details.method !== 'GET') return;
@@ -118,19 +119,20 @@ async function tabMedia(tabId) {
   const current = (frames || []).filter(activeDocument);
   const lists = await Promise.all(current.map(async frame => {
     const sources = grouped(await stored(tabId,frame.frameId,frame.documentId),keyFor(tabId,frame.frameId,frame.documentId));
-    if (!sources.length) return [];
     const players = await chrome.tabs.sendMessage(tabId,{type:'AKIS_PLAYER_SOURCES'},{frameId:frame.frameId}).catch(() => null);
     const items = Array.isArray(players?.items) ? players.items : [];
-    return sources.map(media => {
+    const subtitles=await subtitleCards(tabId,frame.frameId,frame.documentId,'',items);
+    return {subtitles,candidates:sources.map(media => {
       const linked = items.find(item => AkisMedia.matchesPlayer(media,item?.url));
       const height = linked && (!media.stream || !media.hlsMaster && media.url===linked.url) && Number.isInteger(linked.height) && linked.height > 0 && linked.height <= 8640
         ? linked.height : undefined;
       return {...media,frameId:frame.frameId,documentId:frame.documentId,playerMatch:!!linked,height};
-    });
+    })};
   }));
-  return [...new Map(lists.flat().sort((a,b) => a.time-b.time).map(media => [media.url,media])).values()]
+  const candidates=[...new Map(lists.flatMap(list=>list.candidates).sort((a,b) => a.time-b.time).map(media => [media.url,media])).values()]
     .sort((a,b) => Number(!!b.hlsMaster)-Number(!!a.hlsMaster) ||
       Number(!!b.stream)-Number(!!a.stream) || b.time-a.time);
+  return {candidates,subtitles:lists.flatMap(list=>list.subtitles).map(({entry,...track})=>track)};
 }
 
 async function popupSource(message,kind) {
@@ -187,6 +189,7 @@ async function clearTab(tabId) {
   for (const [id,item] of referrers) if (item.tab === tabId) referrers.delete(id);
   if (inPrivateContext) {
     for (const key of privateMedia.keys()) if (key.startsWith(PREFIX + tabId + ':')) privateMedia.delete(key);
+    for (const key of subtitleMemory.keys()) if (key.startsWith(PREFIX + tabId + ':')) subtitleMemory.delete(key);
     return;
   }
   const data = await chrome.storage.session.get(null);
@@ -315,7 +318,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
     if (message?.type === 'AKIS_BROWSER_FILE' && popup)
       return handoffBrowserDownload(message.id,false);
     if (message?.type === 'AKIS_TAB_SOURCES' && popup && Number.isInteger(message.tabId)) {
-      return {ok:true,candidates:await tabMedia(message.tabId)};
+      return {ok:true,...await tabMedia(message.tabId)};
     }
     if (message?.type === 'AKIS_YOUTUBE_FORMATS' && (hasFrame || popup)) {
       const url = await youtubeSource(message,sender,popup);
@@ -415,8 +418,23 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
     }
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);
+      const subtitles=message.url ? await subtitleCards(sender.tab.id,sender.frameId,sender.documentId,message.url) : [];
       return {ok:true,...AkisMedia.resolve(message.url,message.mime,
-        grouped(sources,keyFor(sender.tab.id,sender.frameId,sender.documentId)))};
+        grouped(sources,keyFor(sender.tab.id,sender.frameId,sender.documentId))),subtitles:subtitles.map(({entry,...track})=>track)};
+    }
+    if (message?.type === 'AKIS_SUBTITLE_DOWNLOAD' && (hasFrame || popup)) {
+      const tabId=popup?message.tabId:sender.tab.id, frameId=popup?message.frameId:sender.frameId;
+      const documentId=popup?message.documentId:sender.documentId;
+      if (!Number.isInteger(tabId) || !Number.isInteger(frameId) || typeof message.videoUrl!=='string' || !message.videoUrl ||
+          message.videoUrl.length>8192 || !/^[a-f0-9]{64}$/.test(message.subtitleId || ''))
+        return {ok:false,message:'Altyazı seçimi geçersiz.'};
+      const sourcePage=await streamPage(tabId,frameId,documentId,popup?'':sender.url);
+      if (!sourcePage) return {ok:false,message:'Altyazının açık olduğu sayfa değişti.'};
+      const tracks=await subtitleCards(tabId,frameId,documentId,message.videoUrl);
+      const track=tracks.find(item=>item.subtitleId===message.subtitleId);
+      if (!track) return {ok:false,message:'Altyazı artık oynatıcıda etkin değil. Dili yeniden açıp deneyin.'};
+      return native({action:'download-subtitle',url:track.entry.url,mime:track.entry.format,subtitleBytes:track.entry.size,
+        sourcePage,title:(String(message.title||'Video').slice(0,440)+' · '+track.label),container:'srt',requestId:crypto.randomUUID()});
     }
     if (message?.type === 'AKIS_DOWNLOAD') {
       const media = AkisMedia.describe(message.url,message.mime);

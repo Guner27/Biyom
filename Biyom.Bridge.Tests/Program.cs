@@ -13,7 +13,7 @@ string root = Path.GetFullPath(args.First());
 if (args.Contains("--window-focus")) { WindowFocusSmoke.Run(root); return; }
 if (args.Contains("--stream-fixtures"))
 {
-    await NativeStreamSmoke.RunAsync(root, args.Contains("--selected-youtube"));
+    await NativeStreamSmoke.RunAsync(root, args.Contains("--selected-youtube"), args.Contains("--cea-fixtures"));
     return;
 }
 string host = Path.Combine(root, "Uygulama", "Kopru", "Biyom.NativeHost.exe");

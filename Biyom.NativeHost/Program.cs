@@ -22,11 +22,25 @@ try
         VideoOption[] video = [];
         int[] audio = [];
         MediaTrackGroup[]? trackGroups = null;
+        string? providerDiagnostic = null;
         if (stream && request.Provider != "yt-dlp")
         {
             try { (video, trackGroups) = await StreamManifest.InspectTracksAsync(request.Url, request.Mime, request.SourcePage, timeout.Token, root); }
-            catch (InvalidDataException) { throw; }
-            catch (Exception ex) when (ex is NotSupportedException or System.Net.Http.HttpRequestException or IOException) { }
+            catch (InvalidDataException) when (request.Provider != "biyom") { throw; }
+            catch (System.Net.Http.HttpRequestException ex)
+            {
+                providerDiagnostic = ex.StatusCode is { } code
+                    ? $"Yayın listesi alınamadı (HTTP {(int)code})." : "Yayın listesi alınamadı.";
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException)
+            {
+                providerDiagnostic = ex switch
+                {
+                    NotSupportedException => "Yayın listesi yapısı Biyom tarafından desteklenmiyor.",
+                    InvalidDataException => "Yayın listesi geçersiz veya desteklenmeyen bir yayın içeriyor.",
+                    _ => "Yayın listesi okunamadı."
+                };
+            }
         }
         if (video.Length == 0 && request.Provider != "biyom")
         {
@@ -37,7 +51,8 @@ try
         }
         bool found = video.Length > 0 || audio.Length > 0;
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
-            Options: video, AudioBitrates: audio, TrackGroups: trackGroups);
+            Options: video, AudioBitrates: audio, TrackGroups: trackGroups,
+            ProviderDiagnostic: request.Provider == "biyom" && !found ? providerDiagnostic ?? "Yayın listesinde Biyom’un kullanabileceği kalite bulunamadı." : null);
         while (reply.TrackGroups is { Length: > 0 } groups &&
             JsonSerializer.SerializeToUtf8Bytes(reply, Protocol.Json).Length > Protocol.MaxMessage)
         {
@@ -49,7 +64,7 @@ try
                 .Where(group => group.Audio.Length + group.Subtitles.Length > 0).ToArray() };
         }
     }
-    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.14).");
+    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.17).");
     else
     {
         using var pipe = new NamedPipeClientStream(".", Protocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

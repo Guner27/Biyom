@@ -9,9 +9,10 @@ public static partial class StreamManifest
         if (document is DashDocument dash) return dash.ExtraOptions(choice);
         var (uri, lines) = ((Uri, string[]))document;
         var (audio, subs) = HlsRenditions(choice, uri, lines);
-        if (audio.Length == 0 && subs.Length == 0) return (null, "");
-        var group = new MediaTrackGroup(MediaSelection.Key("hls", choice.AudioGroup, choice.SubtitleGroup),
-            audio.Select(track => track.Option).ToArray(), subs.Select(track => track.Option).ToArray());
+        var embedded = HlsCaptions(choice, lines);
+        if (audio.Length == 0 && subs.Length == 0 && embedded.Length == 0) return (null, "");
+        var group = new MediaTrackGroup(MediaSelection.Key("hls", choice.AudioGroup, choice.SubtitleGroup, choice.CaptionGroup),
+            audio.Select(track => track.Option).ToArray(), [..subs.Select(track => track.Option), ..embedded.Select(track => track.Option)]);
         return (group, audio.FirstOrDefault(track => track.Address == choice.Audio)?.Option.Id ?? "");
     }
 
@@ -41,6 +42,9 @@ public static partial class StreamManifest
         double duration, MediaSelection selection, bool standalone, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, CancellationToken token)
     {
         var (audio, subs) = HlsRenditions(choice, uri, lines);
+        var embedded = SelectedCaption(HlsCaptions(choice, lines), selection, standalone);
+        if (embedded is not null)
+            return EmbeddedPlan(embedded, video, true, duration);
         var sounds = Find(selection.Audio, audio);
         var external = selection.External ?? [];
         var captions = Find(selection.Subtitles.Where(id => external.All(track => track.Id != id)).ToArray(), subs);

@@ -10,7 +10,7 @@ namespace Biyom.Bridge;
 public sealed record StreamPiece(Uri Address, long? Offset = null, long? Length = null, double Seconds = 0,
     bool Initialization = false, bool Discontinuity = false);
 public sealed record StreamTrack(string Label, StreamPiece[] Pieces, bool Hls, string Kind = "",
-    string Language = "", string Title = "", string SubtitleFormat = "");
+    string Language = "", string Title = "", string SubtitleFormat = "", string CaptionService = "");
 public sealed record StreamPlan(StreamTrack[] Tracks, bool RequiresAudio, double DurationSeconds = 0, double? AudioEndTolerance = null);
 
 public static partial class StreamManifest
@@ -22,7 +22,7 @@ public static partial class StreamManifest
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private sealed record Choice(int Height, double Fps, string Codec, string Language, bool Mp4, bool HasAudio,
         Uri? Video = null, Uri? Audio = null, string VideoId = "", string AudioId = "",
-        string AudioGroup = "", string SubtitleGroup = "")
+        string AudioGroup = "", string SubtitleGroup = "", string CaptionGroup = "")
     {
         public string Key => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join('\n', Video?.AbsoluteUri, Audio?.AbsoluteUri, VideoId, AudioId))));
@@ -200,7 +200,8 @@ public static partial class StreamManifest
                 if (audio == video) audio = null;
                 choices.Add(new(height, FrameRate(attributes.GetValueOrDefault("FRAME-RATE")), codec, SafeLabel(language),
                     codec.Length == 0 || Mp4Video(codec), true, video, audio,
-                    AudioGroup:attributes.GetValueOrDefault("AUDIO", ""), SubtitleGroup:attributes.GetValueOrDefault("SUBTITLES", "")));
+                    AudioGroup:attributes.GetValueOrDefault("AUDIO", ""), SubtitleGroup:attributes.GetValueOrDefault("SUBTITLES", ""),
+                    CaptionGroup:attributes.GetValueOrDefault("CLOSED-CAPTIONS", "")));
             }
         }
         if (choices.Count > 0) return choices.DistinctBy(choice => choice.Key).ToArray();

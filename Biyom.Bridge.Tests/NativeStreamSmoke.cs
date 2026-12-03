@@ -13,7 +13,7 @@ using System.Text.Json;
 
 internal static class NativeStreamSmoke
 {
-    internal static async Task RunAsync(string root, bool youtubeFixture = false)
+    internal static async Task RunAsync(string root, bool youtubeFixture = false, bool ceaFixtures = false)
     {
         string tools = Path.Combine(root, "Uygulama");
         string ffmpeg = YoutubeTools.Tool(tools, "ffmpeg");
@@ -137,7 +137,38 @@ internal static class NativeStreamSmoke
         Check(server.Count("/ts/key.bin") == 0, "Şifreli yayında anahtar istendi.");
         Console.WriteLine("PASS 404 eksik parça, şifreli HLS ve canlı DASH tamamlanmış dosya üretmedi");
 
+        var absent = await InspectBridgeAsync(new("inspect-stream", server.Base + "not-found.m3u8", Mime:StreamManifest.Hls, Provider:"biyom"));
+        Check(!absent.Ok && absent.ProviderDiagnostic?.Contains("HTTP 404") == true, "Yerel yayın listesi hatasının nedeni dönmedi.");
+        var locked = await InspectBridgeAsync(new("inspect-stream", server.Base + "ts/locked.m3u8", Mime:StreamManifest.Hls, Provider:"biyom"));
+        Check(!locked.Ok && locked.ProviderDiagnostic?.Contains("geçersiz") == true, "Desteklenmeyen yayın tanısı dönmedi.");
+        Console.WriteLine("PASS Biyom sağlayıcısı HTTP hatasını ve desteklenmeyen yayın listesini ayırır");
         await VerifySelectedTracksAsync();
+        if (ceaFixtures) await VerifyEmbeddedCaptionsAsync();
+        string caption = "WEBVTT\n\n00:00:00.250 --> 00:00:00.800\nTürkçe altyazı\n";
+        string captionFile = Path.Combine(source, "page.vtt");
+        await File.WriteAllTextAsync(captionFile, caption, token);
+        await File.WriteAllTextAsync(Path.Combine(source, "page-fragment.vtt"),
+            caption.Replace("WEBVTT", "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:126000"), token);
+        int bytes = (int)new FileInfo(captionFile).Length;
+        DownloadJob CaptionJob(string route, string file, int expected) => new()
+        {
+            Url = server.Base + route, SourcePage = server.Base + "watch", Folder = downloads, FileName = file,
+            Container = "srt", SubtitleFormat = "vtt", SubtitleBytes = expected
+        };
+        var subtitle = CaptionJob("page.vtt", "page-complete.srt", bytes);
+        Protocol.Validate(new("download-subtitle", subtitle.Url, Mime:"vtt", RequestId:Guid.NewGuid().ToString(),
+            Container:"srt", SourcePage:subtitle.SourcePage, SubtitleBytes:bytes));
+        await engine.RunPageSubtitleAsync(subtitle, tools, token, () => { });
+        Check(subtitle.Status == "Tamamlandı" && (await File.ReadAllTextAsync(subtitle.FinalPath, token)).Contains("00:00:00,250"),
+            "Oynatıcı altyazısı doğru zamanla SRT olarak kaydedilmedi.");
+        foreach (var failing in new[] { CaptionJob("page.vtt", "page-short.srt", bytes + 10),
+            CaptionJob("page-fragment.vtt", "page-fragment.srt", 0) })
+        {
+            await ExpectAsync<InvalidDataException>(() => engine.RunPageSubtitleAsync(failing, tools, token, () => { }));
+            Check(failing.Status != "Tamamlandı" && failing.FinalPath == "" && !File.Exists(Path.Combine(downloads, failing.FileName)),
+                "Eksik veya parçalı altyazı yayımlandı.");
+        }
+        Console.WriteLine("PASS Oynatıcı WebVTT dosyası SRT olarak kaydedilir, kısa dosya ve HLS parçası yayımlanmaz");
         if (File.Exists(Path.Combine(tools, "Araclar", "yt-dlp.exe")))
         {
             var request = new BrowserRequest("inspect-stream", server.Base + "ts/master.m3u8", Mime:StreamManifest.Hls);
@@ -411,6 +442,82 @@ internal static class NativeStreamSmoke
             await process.WaitForExitAsync(token);
             Check(process.ExitCode == 0, await stderr);
             return JsonDocument.Parse(await stdout);
+        }
+
+        async Task VerifyEmbeddedCaptionsAsync()
+        {
+            const string master = """
+                #EXTM3U
+                #EXT-X-VERSION:7
+                #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="English",LANGUAGE="en",INSTREAM-ID="CC1"
+                #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="Digital",LANGUAGE="en",INSTREAM-ID="SERVICE1"
+                #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="Missing service",LANGUAGE="en",INSTREAM-ID="SERVICE63"
+                #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="other",NAME="Unlinked",INSTREAM-ID="CC4"
+                #EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=320x180,FRAME-RATE=25,CODECS="avc1.64001f",CLOSED-CAPTIONS="cc"
+                %PLAYLIST%
+                """;
+            foreach (string kind in new[] { "608", "708" })
+            {
+                string segment = $"reference-{kind}.ts";
+                File.Copy(Path.Combine(root, segment), Path.Combine(source, "selected", segment));
+                string child = $"cea-{kind}-child.m3u8";
+                await File.WriteAllTextAsync(Path.Combine(source, "selected", child),
+                    $"#EXTM3U\n#EXT-X-TARGETDURATION:120\n#EXTINF:120,\n{segment}\n#EXT-X-ENDLIST\n", token);
+                string name = $"cea-{kind}.m3u8";
+                await File.WriteAllTextAsync(Path.Combine(source, "selected", name), master.Replace("%PLAYLIST%", child), token);
+                var job = Job("selected/" + name, StreamManifest.Hls, $"closed-{kind}.srt");
+                job.Container = "srt";
+                var reply = await InspectBridgeAsync(new("inspect-stream", job.Url, Mime:StreamManifest.Hls, Provider:"biyom"));
+                Check(reply.Ok, reply.Message);
+                var option = reply.Options!.First();
+                var tracks = reply.TrackGroups!.Single(group => group.Id == option.TrackGroup).Subtitles;
+                Check(tracks.Length == 3 && tracks.All(track => track.StandaloneOnly && track.Language == "en"),
+                    "HLS CEA bildirimleri yanlış eşleştirildi.");
+                job.StreamKey = option.StreamKey;
+                job.VideoHeight = option.Height;
+                string service = kind == "608" ? "CC1" : "SERVICE1";
+                job.SelectedMediaTracks = new([], [tracks.Single(track => track.Label.EndsWith(" " + service)).Id]);
+                await engine.RunStreamAsync(job, tools, token, () => { });
+                string result = await File.ReadAllTextAsync(job.FinalPath, token);
+                Check(job.Status == "Tamamlandı" && result.Contains(" --> "), $"CEA-{kind} çıktısı oluşmadı.");
+
+                var missing = Job("selected/" + name, StreamManifest.Hls, $"missing-cea-{kind}.srt");
+                missing.Container = "srt"; missing.StreamKey = option.StreamKey; missing.VideoHeight = option.Height;
+                missing.SelectedMediaTracks = new([], [tracks.Single(track => track.Label.EndsWith(" SERVICE63")).Id]);
+                bool failed = false;
+                try { await engine.RunStreamAsync(missing, tools, token, () => { }); }
+                catch (IOException) { failed = true; }
+                catch (InvalidDataException) { failed = true; }
+                Check(failed && missing.Status != "Tamamlandı" && missing.FinalPath == "", "Boş CEA kanalı yayımlandı.");
+                Console.WriteLine($"PASS CEA-{kind} {service} ayrı SRT olarak çıkarıldı, boş kanal yayımlanmadı");
+
+                string dash = $"selected/cea-{kind}.mpd";
+                await Ffmpeg(["-i", "selected/" + segment, "-map", "0:v:0", "-c:v", "copy", "-tag:v", "avc1",
+                    "-init_seg_name", $"cea-{kind}-init.m4s", "-media_seg_name", $"cea-{kind}-$Number$.m4s",
+                    "-f", "dash", "-seg_duration", "2", dash]);
+                string dashPath = Path.Combine(source, dash);
+                var manifest = System.Xml.Linq.XDocument.Load(dashPath);
+                var ns = manifest.Root!.Name.Namespace;
+                manifest.Descendants(ns + "AdaptationSet").Single().AddFirst(new System.Xml.Linq.XElement(ns + "Accessibility",
+                    new System.Xml.Linq.XAttribute("schemeIdUri", $"urn:scte:dash:cc:cea-{kind}:2015"),
+                    new System.Xml.Linq.XAttribute("value", kind == "608" ? "CC1=eng" : "1=lang:eng")));
+                manifest.Save(dashPath);
+                var dashJob = Job(dash, StreamManifest.Dash, $"dash-closed-{kind}.srt");
+                dashJob.Container = "srt";
+                var dashReply = await InspectBridgeAsync(new("inspect-stream", dashJob.Url, Mime:StreamManifest.Dash, Provider:"biyom"));
+                Check(dashReply.Ok, dashReply.Message);
+                var dashOption = dashReply.Options!.First();
+                var dashTrack = dashReply.TrackGroups!.Single(group => group.Id == dashOption.TrackGroup).Subtitles.Single();
+                Check(dashTrack.StandaloneOnly && dashTrack.Language == "eng" && dashTrack.Label.EndsWith(" " + service),
+                    "DASH CEA bildirimi eşleştirilmedi.");
+                dashJob.StreamKey = dashOption.StreamKey;
+                dashJob.VideoHeight = dashOption.Height;
+                dashJob.SelectedMediaTracks = new([], [dashTrack.Id]);
+                await engine.RunStreamAsync(dashJob, tools, token, () => { });
+                string dashResult = await File.ReadAllTextAsync(dashJob.FinalPath, token);
+                Check(dashJob.Status == "Tamamlandı" && dashResult.Contains(" --> "), $"DASH CEA-{kind} çıktısı oluşmadı.");
+                Console.WriteLine($"PASS DASH CEA-{kind} {service} ayrı SRT olarak çıkarıldı");
+            }
         }
 
         DownloadJob Job(string name, string mime, string output) =>

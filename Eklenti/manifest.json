@@ -1,7 +1,7 @@
 {
     "manifest_version":  3,
     "name":  "Biyom",
-    "version":  "0.8.16",
+    "version":  "0.8.19",
     "incognito": "split",
     "minimum_chrome_version":  "120",
     "description":  "Video ve dosya indirmelerini Biyom Windows uygulamasına aktarın.",
