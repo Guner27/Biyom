@@ -31,6 +31,7 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public string StreamMime { get; set; } = "";
     public string VideoId { get; set; } = "";
     public string AudioId { get; set; } = "";
+    public Biyom.Bridge.MediaSelection? SelectedMediaTracks { get; set; }
     public string StreamKey { get; set; } = "";
     public string HlsVideoPlaylist { get; set; } = "";
     public string HlsAudioPlaylist { get; set; } = "";
@@ -45,6 +46,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public string Container { get; set; } = "mkv";
     public bool MediaOnly { get; set; }
     public bool ImageOnly { get; set; }
+    public int BrowserImageLength { get; set; }
+    [JsonIgnore] public bool IsBrowserImage => BrowserImageLength > 0;
     public bool GeneralFile { get; set; }
     public bool UseServerName { get; set; }
     public string SourcePage { get; set; } = "";
@@ -76,7 +79,9 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] public string TransferEngine { get; internal set; } = "";
     private bool IsTransferring => Status == "İndiriliyor" && !IsProcessing;
     [JsonIgnore] internal string ArtifactBrand { get; set; } = "biyom";
-    [JsonIgnore] public string PartPath => Path.Combine(Folder, $".{Id:N}.{ArtifactBrand}-part");
+    [JsonIgnore] internal string? PreparedWorkFolder { get; set; }
+    [JsonIgnore] internal bool UsesLegacyArtifacts { get; set; }
+    [JsonIgnore] public string PartPath => Path.Combine(DownloadStorage.ArtifactFolder(this), $".{Id:N}.{ArtifactBrand}-part");
     [JsonIgnore] public string SizeText => Total is > 0 ? Format(Total.Value) : "Bilinmiyor";
     [JsonIgnore] public bool SizeIsEstimated => Total is not > 0 && ReliableEstimate is not null;
     [JsonIgnore] public string TransferSizeText => SizeIsEstimated ? Format(ReliableEstimate!.Value) : SizeText;
@@ -218,7 +223,12 @@ public sealed partial class DownloadEngine : IDisposable
     {
         job.TransferEngine = "Biyom";
         job.EstimatedTotal = null;
-        Directory.CreateDirectory(job.Folder);
+        DownloadStorage.PrepareArtifacts(job);
+        if (job.IsBrowserImage)
+        {
+            await PublishBrowserImageAsync(job, token, checkpoint);
+            return;
+        }
         var progress = new TransferProgress(job);
         bool allowParallel = true;
         for (int attempt = 0; ; attempt++)

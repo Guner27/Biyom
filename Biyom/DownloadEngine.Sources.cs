@@ -27,6 +27,8 @@ public sealed partial class DownloadEngine
         ["image/ktx2"] = ".ktx2", ["application/dicom"] = ".dcm", ["application/postscript"] = ".eps"
     };
 
+    internal static string BrowserImageExtension(string mime) => ImageMimeExtensions.GetValueOrDefault(mime, "");
+
     private static Uri? ImageReferer(string pageUrl, Uri target)
     {
         if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) || page.Scheme is not ("http" or "https") ||

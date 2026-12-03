@@ -21,7 +21,10 @@ public partial class MainWindow
         };
         tray.ContextMenuStrip.Items.Add(T("Biyom’u aç"), null, (_, _) => Dispatcher.InvokeAsync(BringToFront));
         tray.ContextMenuStrip.Items.Add(T("Çıkış"), null, (_, _) => Dispatcher.InvokeAsync(() => { exitRequested = true; Close(); }));
-        tray.DoubleClick += (_, _) => Dispatcher.InvokeAsync(BringToFront);
+        tray.MouseClick += (_, args) =>
+        {
+            if (args.Button == Forms.MouseButtons.Left) Dispatcher.InvokeAsync(BringToFront);
+        };
         tray.BalloonTipClicked += (_, _) => Dispatcher.InvokeAsync(BringToFront);
     }
 

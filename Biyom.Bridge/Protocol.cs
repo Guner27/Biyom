@@ -6,9 +6,9 @@ using System.Text.Json;
 
 namespace Biyom.Bridge;
 
-public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "");
-public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null);
-public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "");
+public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "");
+public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null);
+public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "", string TrackGroup = "", string DefaultAudio = "");
 
 public static class Protocol
 {
@@ -16,7 +16,7 @@ public static class Protocol
     public const string HostName = "com.akis.download";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static bool WaitsForDownloadConfirmation(string action) =>
-        action is "offer-file" or "download" or "download-youtube" or "download-stream";
+        action is "offer-file" or "offer-image" or "download" or "download-youtube" or "download-stream";
     public static string DataDirectory
     {
         get
@@ -44,6 +44,17 @@ public static class Protocol
              !TryFileUri(request.Referer, out var referer) || !TryFileUri(request.Url, out var targetUri) ||
              referer!.Fragment.Length != 0 || referer.Scheme == "https" && targetUri!.Scheme == "http"))
             throw new ArgumentException("Video kaynak başlığı geçersiz.");
+        if (request.Provider is not ("" or "biyom" or "yt-dlp") || request.Provider != "" && request.Action != "inspect-stream")
+            throw new ArgumentException("İndirme sağlayıcısı geçersiz.");
+        bool standalone = request.MediaTracks?.IsStandalone(request.Container) == true && request.Action == "download-stream" && request.StreamKey != "";
+        if (request.MediaTracks is { } selection &&
+            (!selection.IsValid || !standalone && request.Container is not ("mkv" or "mp4") || request.AudioBitrate != 0 ||
+             selection.External is { Length: > 0 } external && (request.Mime != StreamManifest.Hls || request.StreamKey == "" ||
+                 external.Any(track => !TryFileUri(track.Url, out _) || request.Url.StartsWith("https:", StringComparison.OrdinalIgnoreCase) &&
+                     !track.Url.StartsWith("https:", StringComparison.OrdinalIgnoreCase))) ||
+             request.Action is not ("download-youtube" or "download-stream") ||
+             request.StreamKey == "" && request.VideoId == "" || request.HlsVideoPlaylist != "" || request.HlsAudioPlaylist != ""))
+            throw new ArgumentException("Ses ve altyazı seçimi geçersiz.");
         bool localSelection = !string.IsNullOrEmpty(request.StreamKey);
         if (localSelection && (request.Action != "download-stream" || !StreamManifest.ValidKey(request.StreamKey) ||
             request.VideoId != "" || request.AudioId != "" || request.HlsVideoPlaylist != "" || request.HlsAudioPlaylist != ""))
@@ -55,6 +66,15 @@ public static class Protocol
              !TryFileUri(request.HlsVideoPlaylist, out _) ||
              request.HlsAudioPlaylist != "" && !TryFileUri(request.HlsAudioPlaylist, out _)))
             throw new ArgumentException("HLS yayın seçimi geçersiz.");
+        if (request.Action == "offer-image")
+        {
+            if (request.Url is not ("blob:" or "data:") || !BrowserImage.IsMime(request.Mime) ||
+                request.ImageLength is <= 0 or > BrowserImage.MaxBytes ||
+                !Guid.TryParse(request.RequestId, out _) || request.SourcePage != "" || request.Cookie != "")
+                throw new ArgumentException("Tarayıcı görseli geçersiz.");
+            return;
+        }
+        if (request.ImageLength != 0) throw new ArgumentException("Beklenmeyen görsel uzunluğu.");
         if (request.Action is "ping" or "show") return;
         if (request.Action is "inspect-youtube" or "download-youtube" or "inspect-stream" or "download-stream") {
             bool stream = request.Action is "inspect-stream" or "download-stream";
@@ -63,7 +83,8 @@ public static class Protocol
             if (stream && (request.Cookie != "" || request.SourcePage != "" && !TryFileUri(request.SourcePage, out _)))
                 throw new ArgumentException("Yayın sayfası geçersiz.");
             if (request.Action is "download-youtube" or "download-stream" &&
-                (!YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate, allowSourceQuality: stream) ||
+                (!(standalone ? request.Height is >= 0 and <= 8640 :
+                      YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate, allowSourceQuality: stream)) ||
                  !YoutubeTools.ValidTracks(request.VideoId, request.AudioId, request.AudioBitrate) ||
                  (stream && (request.VideoId.Length == 0 && !hlsSelection && !localSelection || request.AudioBitrate != 0)) ||
                  !Guid.TryParse(request.RequestId,out _) || request.Title is null || request.Title.Length>512))

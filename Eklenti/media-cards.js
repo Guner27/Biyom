@@ -28,6 +28,7 @@
       padding:3px 5px;background:#deedf0;color:#214c52}
     .choice[data-output=audio] .badge{background:#ede5f6;color:#563272}
     .choice-quality{font-size:13px;font-weight:700}
+    .choice-provider{color:#496267;font-size:10px;white-space:nowrap}
     .choice-size,.choice-fps{flex:none;font-size:11px;font-weight:600;white-space:nowrap;border-radius:5px;
       padding:2px 5px;font-variant-numeric:tabular-nums}
     .choice-size{color:#31634e;background:#e6f3eb}
@@ -36,6 +37,14 @@
     .media-alternatives{margin:3px 0 1px 7px}
     .media-alternatives summary{width:fit-content;padding:3px 0;color:#35585e;font-size:11px;cursor:pointer}
     .media-alternatives .choice{margin-top:5px}
+    .media-track-picker{margin:3px 0 4px;padding:0 7px;color:#35585e;font-size:11px}
+    .media-track-picker summary{width:fit-content;padding:4px 0;cursor:pointer}
+    .media-track-picker fieldset{max-height:116px;overflow:auto;margin:4px 0 6px;border:1px solid #c7dde1;border-radius:7px;padding:4px 6px}
+    .media-track-picker legend{font-weight:650;padding:0 4px}
+    .media-track-picker label{display:flex;align-items:center;gap:5px;padding:3px 0;cursor:pointer}
+    .media-track-picker input{margin:0;accent-color:#307078}
+    .media-track-automatic{border-radius:4px;padding:1px 4px;background:#ede5f6;color:#563272}
+    .media-track-picker .media-track-apply{width:auto;padding:5px 8px;font-weight:650}
     .media-card-status{margin:7px 0 0;color:#395a60;font-size:11px}
     .media-card-status:empty{display:none}
   `;
@@ -95,8 +104,8 @@
     return JSON.stringify([source.youtube?'youtube':source.stream||'file',source.url,source.tabId,source.frameId,source.documentId]);
   }
 
-  function itemFor(source,option) {
-    const view = describe(source,option);
+  function itemFor(source,option,groups) {
+    const view = describe(source,source.height && source.stream && !option.height ? {...option,height:source.height} : option);
     if (!view) return null;
     const scope = {tabId:source.tabId,frameId:source.frameId,documentId:source.documentId,url:source.url};
     const request = !source.stream && !source.youtube ? {type:'AKIS_DOWNLOAD',...scope,mime:source.mime} :
@@ -104,7 +113,9 @@
         container:view.format,audioBitrate:option.audioBitrate,videoId:option.videoId,audioId:option.audioId,
         videoPlaylist:option.videoPlaylist,audioPlaylist:option.audioPlaylist,streamKey:option.streamKey};
     const key = JSON.stringify(request);
-    return {...view,height:option.height,videoCodec:option.videoCodec,hasAudio:option.hasAudio,frameRate:option.frameRate,key,request,sourceKey:sourceId(source)};
+    const group=groups?.find(group=>group.id===option.trackGroup);
+    return {...view,height:option.height,videoCodec:option.videoCodec,hasAudio:option.hasAudio,frameRate:option.frameRate,
+      key,request,sourceKey:sourceId(source),group,defaultAudio:option.defaultAudio};
   }
 
   function createList(root,{send,onDownload,preferredFormat='mp4',onUpdate}) {
@@ -121,6 +132,7 @@
     let signature='';
     let notice='';
     let selectedFormat=preferredFormat;
+    const trackChoices=new Map();
     format.addEventListener('change',() => { selectedFormat=format.value; render(); });
 
     function card(item) {
@@ -139,8 +151,74 @@
         const detail=doc.createElement('span');detail.className='choice-detail';detail.textContent=item.detail;
         button.append(detail);
       }
+      if (item.request.type==='AKIS_STREAM_DOWNLOAD' || item.request.type==='AKIS_YOUTUBE_DOWNLOAD') {
+        const provider=doc.createElement('span');provider.className='choice-provider';
+        provider.textContent=item.engine==='yt-dlp'?'yt-dlp':'Biyom';top.append(provider);
+      }
       button.addEventListener('click',event=>onDownload(item.request,button,event));
-      return button;
+      if (!item.group || item.group.audio.length < 2 && item.group.subtitles.length === 0) return button;
+      const row=doc.createElement('div');
+      row.append(button,trackPicker(item));
+      return row;
+    }
+
+    function trackName(track, fallback) {
+      if (track.language && (!track.label || track.label===track.language)) {
+        try { return new Intl.DisplayNames(['tr'],{type:'language',fallback:'none'}).of(track.language) || track.language; }
+        catch { return track.language; }
+      }
+      return track.label || fallback;
+    }
+
+    function trackPicker(item) {
+      const picker=doc.createElement('details');picker.className='media-track-picker';
+      const id=JSON.stringify({...item.request,container:'mkv'});
+      let selection=trackChoices.get(id);
+      if (!selection) {
+        const defaultAudio=item.group.audio?.some(track=>track.id===item.defaultAudio) ? [item.defaultAudio] : [];
+        selection={audio:new Set(defaultAudio),subtitles:new Set(),open:false};
+        trackChoices.set(id,selection);
+      }
+      picker.open=selection.open;
+      picker.addEventListener('toggle',()=>{selection.open=picker.open;});
+      const summary=doc.createElement('summary');summary.textContent='Ses ve altyazı';picker.append(summary);
+      const apply=doc.createElement('button');apply.type='button';apply.className='choice media-track-apply';
+      apply.textContent='Seçilenlerle '+item.format.toUpperCase()+' indir';
+      const fields=[];
+      for (const [kind,title] of [['audio','Ses dilleri'],['subtitles','Altyazılar']]) {
+        const tracks=item.group[kind] || [];
+        if (!tracks.length) continue;
+        const field=doc.createElement('fieldset');
+        const legend=doc.createElement('legend');legend.textContent=title;field.append(legend);
+        const inputs=[];
+        for (const track of tracks) {
+          const label=doc.createElement('label');
+          const input=doc.createElement('input');input.type='checkbox';input.checked=selection[kind].has(track.id);
+          const text=doc.createElement('span');text.textContent=trackName(track,title);
+          if (track.language && track.language!==text.textContent) text.title=track.language;
+          label.append(input,text);
+          if (track.automatic) {
+            const badge=doc.createElement('span');badge.className='media-track-automatic';badge.textContent='Otomatik';label.append(badge);
+          }
+          input.addEventListener('change',()=>{
+            if (input.checked) selection[kind].add(track.id);else selection[kind].delete(track.id);
+            update();
+          });
+          inputs.push(input);field.append(label);
+        }
+        fields.push({kind,inputs});picker.append(field);
+      }
+      function update() {
+        for (const {kind,inputs} of fields)
+          for (const input of inputs) input.disabled=!input.checked && selection[kind].size>=8;
+        apply.disabled=selection.audio.size+selection.subtitles.size===0;
+      }
+      apply.addEventListener('click',event=>{
+        const mediaTracks={audio:[...selection.audio],subtitles:[...selection.subtitles]};
+        onDownload({...item.request,mediaTracks},apply,event);
+      });
+      update();picker.append(apply);
+      return picker;
     }
 
     function section(title) {
@@ -149,6 +227,24 @@
       const grid=doc.createElement('div');grid.className='media-choices';
       group.append(heading,grid);list.append(group);
       return grid;
+    }
+
+    function separateItems(video) {
+      const items=new Map();
+      for (const item of video) {
+        if (!item.request.streamKey || !item.group) continue;
+        for (const [kind,container] of [['audio','mka'],['subtitles','srt']]) {
+          for (const track of item.group[kind] || []) {
+            const key=JSON.stringify([item.sourceKey,kind,track.id]);
+            if (items.has(key)) continue;
+            const label=trackName(track,kind==='audio'?'Ses':'Altyazı');
+            const mediaTracks={audio:[],subtitles:[]};mediaTracks[kind]=[track.id];
+            items.set(key,{...item,key,kind,format:container,quality:label,size:'',fps:'',detail:'',group:null,
+              request:{...item.request,container,mediaTracks,trackLabel:label}});
+          }
+        }
+      }
+      return [...items.values()];
     }
 
     function render() {
@@ -162,9 +258,10 @@
         const reply=record.reply;
         if (!reply?.ok) continue;
         for (const option of reply.options || []) {
-          if (source.nativeOnly && engineFor(source,option)==='yt-dlp') continue;
+          const nativeOption=engineFor(source,option)!=='yt-dlp';
+          if (source.provider==='biyom' && !nativeOption || source.provider==='yt-dlp' && nativeOption) continue;
           const containers=option.container?[option.container]:['mp4','mkv'];
-          for (const name of containers) items.push(itemFor(source,{...option,container:name}));
+          for (const name of containers) items.push(itemFor(source,{...option,container:name},reply.trackGroups));
         }
         if (source.youtube)
           for (const rate of (reply.audioBitrates || []).filter(rate=>[320,256].includes(rate)))
@@ -181,7 +278,8 @@
       status.textContent=notice || (pending ? (unique.length?'Diğer seçenekler hazırlanıyor…':'Kaliteler hazırlanıyor…') :
         unique.length ? '' : [...records.values()].find(record=>record.reply?.message)?.reply.message ||
           'Henüz indirilebilir medya bulunamadı. Videoyu oynatıp yeniden deneyin.');
-      const next=JSON.stringify([activeFormat,videoFormats,shown,audio]);
+      const separate=separateItems(video);
+      const next=JSON.stringify([activeFormat,videoFormats,shown,audio,separate]);
       if (next===signature) return;
       signature=next;
       if (JSON.stringify([...format.options].map(option=>option.value))!==JSON.stringify(videoFormats)) {
@@ -197,7 +295,7 @@
         const grid=section('Video');
         const bySourceQuality=new Map();
         for (const item of shown) {
-          const groupKey=item.height ? JSON.stringify([item.sourceKey,activeFormat,item.height]) : item.key;
+          const groupKey=item.height ? JSON.stringify([item.sourceKey,activeFormat,item.height,item.engine==='yt-dlp']) : item.key;
           if (!bySourceQuality.has(groupKey)) bySourceQuality.set(groupKey,[]);
           bySourceQuality.get(groupKey).push(item);
         }
@@ -213,7 +311,15 @@
           grid.append(row);
         }
       }
-      if (audio.length) section('Ses').append(...audio.map(card));
+      const sounds=[...audio,...separate.filter(item=>item.kind==='audio')];
+      const subtitles=separate.filter(item=>item.kind==='subtitles');
+      if (sounds.length) section('Ses').append(...sounds.map(card));
+      if (subtitles.length) section('Altyazılar').append(...subtitles.map(card));
+      if (separate.length) {
+        const hint=doc.createElement('p');hint.className='media-card-status';
+        hint.textContent='Birleştirme hata verirse ses ve altyazıyı ayrı indirip destekleyen oynatıcıda videoyla birlikte açabilirsin.';
+        list.append(hint);
+      }
       onUpdate?.();
     }
 
@@ -224,8 +330,8 @@
         if (record.state!=='queued') continue;
         slots--;
         record.state='pending';
-        const {youtube,tabId,frameId,documentId,url}=record.source;
-        void Promise.resolve().then(()=>send({type:youtube?'AKIS_YOUTUBE_FORMATS':'AKIS_STREAM_FORMATS',tabId,frameId,documentId,url}))
+        const {youtube,tabId,frameId,documentId,url,provider}=record.source;
+        void Promise.resolve().then(()=>send({type:youtube?'AKIS_YOUTUBE_FORMATS':'AKIS_STREAM_FORMATS',tabId,frameId,documentId,url,provider}))
           .then(reply=>{record.reply=reply;},()=>{record.reply={ok:false,message:'Kalite bilgisi alınamadı.'};})
           .finally(()=>{
             if (records.get(id)!==record) return;
@@ -236,14 +342,17 @@
 
     return {
       reset(text='') {
-        records=new Map();notice=text;render();
+        records=new Map();trackChoices.clear();notice=text;render();
       },
       setSources(sources) {
         const next=new Map();
         for (const source of sources) {
-          const id=sourceId(source);
-          const record=records.get(id) || {state:source.stream || source.youtube?'queued':'done'};
-          record.source=source;next.set(id,record);
+          const providers=source.stream?(source.nativeOnly?['biyom']:['biyom','yt-dlp']):[undefined];
+          for (const provider of providers) {
+            const id=JSON.stringify([sourceId(source),provider]);
+            const record=records.get(id) || {state:source.stream || source.youtube?'queued':'done'};
+            record.source={...source,provider};next.set(id,record);
+          }
         }
         records=next;notice='';render();pump();
       }

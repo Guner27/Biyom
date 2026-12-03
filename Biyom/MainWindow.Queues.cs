@@ -158,7 +158,7 @@ public partial class MainWindow
         UpdateView();
     }
 
-    private bool CanRenew(DownloadJob? job) => job is { UsesMediaTool: false } && Idle(job) &&
+    private bool CanRenew(DownloadJob? job) => job is { UsesMediaTool: false, IsBrowserImage: false } && Idle(job) &&
         job.Status is "Duraklatıldı" or "Hata" or "Bekletiliyor" or "İptal edildi";
 
     private void OpenSource_Click(object sender, RoutedEventArgs e)

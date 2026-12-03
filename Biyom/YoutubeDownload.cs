@@ -15,15 +15,21 @@ public static class YoutubeDownload
             line.Contains("failed too many times, skipping", StringComparison.OrdinalIgnoreCase) ||
         line.StartsWith("[dash @", StringComparison.Ordinal) && line.Contains("Failed to open fragment", StringComparison.OrdinalIgnoreCase);
 
-    public static async Task RunAsync(DownloadJob job, CancellationToken token, Action checkpoint)
+    public static Task RunAsync(DownloadJob job, CancellationToken token, Action checkpoint) =>
+        RunAsync(job, AppContext.BaseDirectory, token, checkpoint);
+
+    internal static async Task RunAsync(DownloadJob job, string root, CancellationToken token, Action checkpoint)
     {
         job.TransferEngine = "yt-dlp";
         job.EstimatedTotal = null;
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
             throw new IOException("Geçersiz medya adresi.");
-        string root = AppContext.BaseDirectory;
         string ffmpeg = YoutubeTools.Tool(root, "ffmpeg");
+        var selected = job.SelectedMediaTracks;
+        if (selected is not null && (job.Container is not ("mkv" or "mp4") || !selected.IsValid))
+            throw new InvalidDataException("Ses ve altyazı seçimi geçersiz.");
         string format = YoutubeTools.FormatSelector(job.VideoHeight, job.Container, job.AudioBitrate, job.VideoId, job.AudioId);
+        DownloadStorage.PrepareArtifacts(job);
         string work = DownloadStorage.YoutubeFolder(job);
         Directory.CreateDirectory(work);
 
@@ -35,10 +41,18 @@ public static class YoutubeDownload
         job.StopSpeedMeasurement();
         SetStage("Kaynak bilgisi alınıyor");
         (long? sourceBytes, long? mp3Bytes) estimate;
+        MediaTrackOption[] selectedAudio = [], selectedSubtitles = [];
         using (var lookup = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
             lookup.CancelAfter(TimeSpan.FromSeconds(45));
-            try { estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime, job.SourcePage); }
+            try
+            {
+                if (selected is not null)
+                    (format, selectedAudio, selectedSubtitles) = await YoutubeTools.ResolveExtraTracksAsync(root, job.Url, job.VideoHeight,
+                        job.VideoId, job.AudioId, selected, lookup.Token, job.StreamMime, job.SourcePage);
+                estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime,
+                    job.SourcePage, multiAudio: selected is not null);
+            }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             { throw new IOException("Medya boyutu sorgusu zaman aşımına uğradı. Devam Et ile yeniden deneyin."); }
         }
@@ -48,17 +62,18 @@ public static class YoutubeDownload
         DownloadStorage.RequireSpace(job.Folder, checked(sourceRemaining + outputReserve));
 
         // MPEG-2 MP3 audio tops out at 160 kbps. Use a sample rate supported by MPEG-1 for both output choices.
+        string intermediate = selected is null ? job.Container : "mkv";
         string[] outputOptions = job.Container == "mp3"
             ? ["--extract-audio", "--audio-format", "mp3", "--audio-quality", job.AudioBitrate.ToString(CultureInfo.InvariantCulture) + "K",
                 "--postprocessor-args", "ExtractAudio+ffmpeg_o:-ar 48000"]
-            : ["--merge-output-format", job.Container, "--remux-video", job.Container];
+            : ["--merge-output-format", intermediate, "--remux-video", intermediate];
 
         string[] args = [
             "--ffmpeg-location", Path.GetDirectoryName(ffmpeg)!, "-f", format,
             ..YoutubeTools.ExtractorArgs(job.StreamMime, job.Url, job.SourcePage),
             "--continue", "--abort-on-unavailable-fragments", "--fragment-retries", "3",
             "--downloader-args", "ffmpeg_i:-xerror",
-            ..outputOptions,
+            ..outputOptions, ..(selected is null ? Array.Empty<string>() : ["--audio-multistreams"]),
             "--newline", "--progress", "--progress-delta", "0.5",
             "--progress-template", "download:BIYOM-PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(info.format_id)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(progress.total_bytes_estimate)s",
             "--progress-template", "postprocess:BIYOM-POST:%(progress.postprocessor)s",
@@ -94,9 +109,38 @@ public static class YoutubeDownload
                 "yt-dlp", process.ExitCode, toolReason);
         if (result is null || !result.StartsWith(Path.GetFullPath(work) + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase) || !File.Exists(result) || new FileInfo(result).Length == 0 ||
-                !string.Equals(Path.GetExtension(result), "." + job.Container, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(Path.GetExtension(result), "." + intermediate, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
+        if (selected is not null)
+        {
+            job.StopSpeedMeasurement();
+            SetStage("Ses ve altyazılar ekleniyor", processing: true);
+            await MediaMux.ValidateAsync(root, result, selectedAudio.Length, 0, token);
+            var captions = await DownloadYoutubeSubtitlesAsync(root, job, work, selectedSubtitles, token);
+            string output = Path.Combine(work, "selected-output." + job.Container);
+            File.Delete(output);
+            var arguments = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+                "-abort_on", "empty_output+empty_output_stream", "-protocol_whitelist", "file", "-i", result };
+            foreach (string caption in captions) arguments.AddRange(["-protocol_whitelist", "file", "-i", caption]);
+            arguments.AddRange(["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]);
+            for (int index = 0; index < selectedAudio.Length; index++)
+                MediaMux.Tag(arguments, 'a', index, selectedAudio[index].Language, selectedAudio[index].Label);
+            for (int index = 0; index < selectedSubtitles.Length; index++)
+            {
+                arguments.AddRange(["-map", $"{index + 1}:s:0"]);
+                var subtitle = selectedSubtitles[index];
+                MediaMux.Tag(arguments, 's', index, subtitle.Language,
+                    subtitle.Automatic ? subtitle.Label + " (Otomatik)" : subtitle.Label);
+            }
+            if (captions.Length > 0) arguments.AddRange(["-c:s", job.Container == "mp4" ? "mov_text" : "srt"]);
+            if (job.Container == "mp4") arguments.AddRange(["-movflags", "+faststart"]);
+            arguments.Add(output);
+            await DownloadEngine.RemuxStreamAsync(ffmpeg, arguments, _ => { }, token);
+            await MediaMux.ValidateAsync(root, output, selectedAudio.Length, selectedSubtitles.Length, token);
+            result = output;
+        }
+        token.ThrowIfCancellationRequested();
         Publish(job, result, checkpoint);
 
         void SetStage(string stage, bool processing = false)
@@ -178,6 +222,50 @@ public static class YoutubeDownload
                 }
             }
         }
+    }
+
+    private static async Task<string[]> DownloadYoutubeSubtitlesAsync(string root, DownloadJob job, string work,
+        MediaTrackOption[] subtitles, CancellationToken token)
+    {
+        var files = new Dictionary<string, string>();
+        foreach (var group in subtitles.GroupBy(track => track.Automatic))
+        {
+            string prefix = group.Key ? "auto" : "manual";
+            foreach (var track in group) files.Add(track.Id, Path.Combine(work, $"{prefix}.{track.Language}.vtt"));
+            var missing = group.Where(track => !File.Exists(files[track.Id]) || new FileInfo(files[track.Id]).Length == 0).ToArray();
+            if (missing.Length == 0) continue;
+            string languages = string.Join(',', missing.Select(track => "^" + System.Text.RegularExpressions.Regex.Escape(track.Language) + "$"));
+            var arguments = new[] { "--skip-download", "--abort-on-error", group.Key ? "--write-auto-subs" : "--write-subs",
+                "--sub-langs", languages, "--sub-format", "vtt", "--abort-on-unavailable-fragments",
+                "-o", Path.Combine(work.Replace("%", "%%"), prefix + ".%(ext)s") };
+            using var process = Process.Start(YoutubeTools.StartInfo(root,
+                [..YoutubeTools.ExtractorArgs(job.StreamMime, job.Url, job.SourcePage), ..arguments, "--", job.Url]))!;
+            using var cancel = token.Register(() =>
+            {
+                try { if (!process.HasExited) process.Kill(true); }
+                catch (InvalidOperationException) { }
+            });
+            var stdout = process.StandardOutput.ReadToEndAsync(token);
+            var stderr = process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            await stdout;
+            var diagnostic = await stderr;
+            if (process.ExitCode != 0 || diagnostic.Split('\n').Any(MissingFragment))
+                throw new MediaToolFailure("Seçilen altyazı indirilemedi.", "yt-dlp", process.ExitCode, MediaToolFailure.Classify(diagnostic));
+        }
+        foreach (var track in subtitles)
+        {
+            var file = new FileInfo(files[track.Id]);
+            if (!file.Exists || file.Length <= 0)
+                throw new InvalidDataException($"Seçilen altyazı indirilemedi ({track.Label}).");
+            try { await SubtitleTimeline.ValidateVttAsync(file.FullName, token); }
+            catch (InvalidDataException)
+            {
+                File.Delete(file.FullName);
+                throw;
+            }
+        }
+        return subtitles.Select(track => files[track.Id]).ToArray();
     }
 
     internal static void Publish(DownloadJob job, string result, Action checkpoint)

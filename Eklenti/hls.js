@@ -25,7 +25,7 @@
     const media = new Map();
     const children = new Set();
     const options = [];
-    let variant, missingVideoQuality=false;
+    let variant, missingVideoQuality=false, hasExtraTracks=false;
     for (const line of lines) {
       if (line.startsWith('#EXT-X-SESSION-KEY:')) {
         const key = attributes(line);
@@ -35,10 +35,12 @@
       const item = attributes(line);
       const uri = playlistUrl(item.URI,base);
       if (uri) children.add(uri);
+      if (item.TYPE === 'SUBTITLES' && uri) hasExtraTracks=true;
       if (item.TYPE !== 'AUDIO' || !item['GROUP-ID']) continue;
       const group = media.get(item['GROUP-ID']) || [];
       if (!item.URI || uri) group.push({uri,language:item.LANGUAGE || item.NAME || '',preferred:item.DEFAULT === 'YES'});
       media.set(item['GROUP-ID'],group);
+      if (group.length > 1) hasExtraTracks=true;
     }
     for (const line of lines) {
       if (line.startsWith('#EXT-X-STREAM-INF:')) { variant = attributes(line); continue; }
@@ -67,7 +69,7 @@
       }
     }
     const distinct = new Map(options.map(option => [JSON.stringify([option.container,option.videoPlaylist,option.audioPlaylist]),option]));
-    return {children,missingVideoQuality,options:[...distinct.values()].sort((a,b) => b.height-a.height).slice(0,64)};
+    return {children,missingVideoQuality,hasExtraTracks,options:[...distinct.values()].sort((a,b) => b.height-a.height).slice(0,64)};
   }
 
   function masterName(name) {

@@ -1,6 +1,6 @@
 /* Share one yt-dlp lookup between navigation, the player panel and the toolbar. */
 (() => {
-  const storageKey = 'akis-quality-cache-v3';
+  const storageKey = 'akis-quality-cache-v7';
   const ttl = 5 * 60 * 1000;
 
   function create(inspect, storage) {
@@ -56,7 +56,7 @@
     }
 
     function get(scope,request,foreground=false) {
-      const key = scope + '\n' + JSON.stringify([request.action,request.url,request.sourcePage || '']);
+      const key = scope + '\n' + JSON.stringify([request.action,request.url,request.sourcePage || '',request.provider || '']);
       const existing = jobs.get(key);
       if (existing) {
         if (foreground) { existing.foreground = true; run(); }
@@ -64,9 +64,12 @@
       }
       if (!foreground && jobs.size >= 12) return Promise.resolve(null);
       if (!foreground && request.action === 'inspect-stream') {
-        const used = warmStreams.get(scope) || new Set();
-        if (used.has(key) || used.size >= 3) return Promise.resolve(null);
-        used.add(key);
+        const used = warmStreams.get(scope) || {manifests:new Set(),requests:new Set()};
+        // Both providers may warm the same manifest without using its slot twice.
+        const manifest=JSON.stringify([request.url,request.sourcePage || '']);
+        if (used.requests.has(key) || !used.manifests.has(manifest) && used.manifests.size >= 3) return Promise.resolve(null);
+        used.requests.add(key);
+        used.manifests.add(manifest);
         warmStreams.delete(scope);
         warmStreams.set(scope,used);
         while (warmStreams.size > 64) warmStreams.delete(warmStreams.keys().next().value);

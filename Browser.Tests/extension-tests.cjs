@@ -85,7 +85,7 @@ const chrome={
   extension:{inIncognitoContext:false},
  runtime:{id:'test-id',getURL:p=>'chrome-extension://test-id/'+p,
  onMessage:{addListener:fn=>handlers.message=fn},sendNativeMessage:async(host,request)=>{calls.push({host,request});return {ok:true,message:'eklendi'};}},
-  tabs:{onRemoved:{addListener:fn=>handlers.removed=fn},sendMessage:async(tabId,message,options)=> message?.type==='AKIS_SCAN_PAGE_FILES' ? pageFiles : playerSources.get(options?.frameId),get:async()=>({url:tabUrl})},
+  tabs:{onRemoved:{addListener:fn=>handlers.removed=fn},sendMessage:async(tabId,message,options)=> message?.type==='AKIS_SCAN_PAGE_FILES' ? pageFiles : playerSources.get(options?.frameId ?? frames.find(frame=>frame.documentId===options?.documentId)?.frameId),get:async()=>({url:tabUrl})},
  contextMenus:{onClicked:{addListener:fn=>handlers.context=fn},removeAll:callback=>{menus.clear();callback();},create:item=>menus.set(item.id,item)},
  permissions:{request:async()=>{operations.push('permission');return allowCookies;}},
  cookies:{getAllCookieStores:async()=>[{id:'normal',tabIds:[7]}],
@@ -104,7 +104,8 @@ const chrome={
  webRequest:{onSendHeaders:{addListener:fn=>handlers.sendHeaders=fn},onHeadersReceived:{addListener:fn=>{const previous=handlers.headers;handlers.headers=details=>{previous?.(details);fn(details);};}},onBeforeRequest:{addListener:fn=>handlers.before=fn}}
 };
 const worker=vm.createContext({chrome,URL,crypto:require('node:crypto').webcrypto,console,Date,Map,Set,
-  TextEncoder,TextDecoder,AbortController,setTimeout,clearTimeout,fetch:async (url,options)=>{
+  TextEncoder,TextDecoder,AbortController,AbortSignal,btoa,setTimeout,clearTimeout,fetch:async (url,options)=>{
+    if (/^(?:data|blob):/.test(url)) return fetch(url,options);
     hlsReads.push({url,options});
     return hlsBodies.has(url) ? new Response(hlsBodies.get(url)) : new Response(null,{status:404});
   }});
@@ -152,7 +153,7 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   const click={menuItemId:'akis-image',mediaType:'image',pageUrl:'https://page.test/gallery',
     frameUrl:'https://frame.test/album',srcUrl:'https://cdn.test/no-extension?id=12',linkUrl:'https://page.test/article'};
   handlers.context(click,{id:7});
-  handlers.context({...click,srcUrl:'blob:https://frame.test/rejected'},{id:7});
+  assert.equal(menus.get('akis-image').targetUrlPatterns,undefined);
   handlers.context({...click,mediaType:'video'},{id:7});
   handlers.context({...click,srcUrl:'https://cdn.test/icon.svg#preview'},{id:8,incognito:true});
   await wait();
@@ -164,6 +165,53 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   assert.equal(handed[0].cookie,'');
   assert.equal(handed[1].url,'https://cdn.test/icon.svg');
   assert.equal(handed[1].sourcePage,'');
+ });
+ await check('Blob ve data görselleri özgün baytlarıyla aynı menüden aktarılır',async()=>{
+  const data=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!--'+'p'.repeat(80000)+'--></svg>');
+  const blob=URL.createObjectURL(new Blob([data],{type:'image/svg+xml'}));
+  const transfers=[];
+  let title;
+  chrome.action={setTitle:async value=>{title=value.title;}};
+  chrome.scripting={executeScript:async ({target,func,args})=>{
+   assert.equal(target.tabId,7);assert.equal(target.frameIds[0],4);assert.equal(args[0],blob);
+   return [{frameId:4,result:await func(...args)}];
+  }};
+  chrome.runtime.connectNative=host=>{
+   assert.equal(host,'com.akis.download');
+   let respond;
+   const sent=[];
+   return {onMessage:{addListener:fn=>respond=fn},onDisconnect:{addListener:()=>{}},disconnect(){},
+    postMessage(message){
+     sent.push(message);
+     if (sent.length===1+Math.ceil(sent[0].imageLength/32768)) {
+      transfers.push(sent);
+      respond({ok:true,message:'eklendi'});
+     }
+    }};
+  };
+  const click={menuItemId:'akis-image',mediaType:'image',pageUrl:'https://page.test/gallery',
+    frameUrl:'https://frame.test/album',frameId:4};
+  try {
+   handlers.context({...click,srcUrl:blob},{id:7});
+   handlers.context({...click,srcUrl:'data:image/svg+xml,'+encodeURIComponent(data.toString())},{id:7,incognito:true});
+   for (let i=0;i<40 && transfers.length<2;i++) await wait();
+   assert.deepEqual(transfers.map(([request])=>request.url).sort(),['blob:','data:']);
+   for (const [request,...chunks] of transfers) {
+    assert.equal(request.action,'offer-image');
+    assert.equal(request.mime,'image/svg+xml');
+    assert.equal(request.imageLength,data.length);
+    assert.equal(request.sourcePage,undefined);
+    assert.equal(request.cookie,undefined);
+    assert.deepEqual(Buffer.concat(chunks.map(({data})=>Buffer.from(data,'base64'))),data);
+   }
+   handlers.context({...click,srcUrl:'data:text/html,not-an-image'},{id:7});
+   for (let i=0;i<40 && title==='eklendi';i++) await wait();
+   assert.match(title,/biçimi belirlenemedi/);
+   assert.equal(transfers.length,2);
+  } finally {
+   URL.revokeObjectURL(blob);
+   delete chrome.scripting;delete chrome.runtime.connectNative;delete chrome.action;
+  }
  });
  await check('Arşiv aktarımı ve tarayıcı indirmesini ancak uygulama kabul edince kapatma',async()=>{
   downloads.set(15,example());allowFile();operations.length=0;
@@ -280,6 +328,72 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   assert.deepEqual(received.map(r=>[r.container,r.height,r.audioBitrate]),[['mp3',0,320],['mp3',0,256],['mkv',720,0]]);
   navigation=null;
  });
+ await check('Panelde ses ve altyazı işaretlenebilir ve otomatik altyazı etiketlenir',async()=>{
+  class Element {
+   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.events={};this.classList={add(){}};}
+   append(...children){this.children.push(...children);}
+   replaceChildren(...children){this.children=children;}
+   get options(){return this.children;}
+   setAttribute(){}
+   addEventListener(type,handler){this.events[type]=handler;}
+   querySelectorAll(){return [];}
+  }
+  const root=new Element('root');root.ownerDocument={createElement:tag=>new Element(tag)};
+  const tr={id:'audio-tr',label:'Türkçe'}, en={id:'audio-en',label:'English'};
+  const sub={id:'manual:tr',label:'Türkçe'}, auto={id:'auto:tr',label:'Türkçe',automatic:true};
+  const group={id:'choices',audio:[tr,en],subtitles:[sub,auto]};
+  const option={height:1080,label:'1080p',videoId:'137',audioId:'audio-tr',trackGroup:group.id,defaultAudio:tr.id};
+  let result;
+  cards.createList(root,{send:async()=>({ok:true,options:['mp4','mkv'].map(container=>({...option,container})),trackGroups:[group]}),
+   onDownload:request=>{result=request;}}).setSources([{youtube:true,url:'https://www.youtube.com/watch?v=BiyomSubs01'}]);
+  await wait();
+  const walk=node=>[node,...(node.children || []).flatMap(walk)];
+  const elements=walk(root);
+  assert.equal(elements.filter(el=>el.textContent==='Otomatik').length,1);
+  const inputs=elements.filter(el=>el.tag==='input');
+  assert.equal(inputs.length,4);
+  assert.equal(inputs[0].checked,true);
+  for (const input of inputs.slice(1)) {input.checked=true;input.events.change();}
+  elements.find(el=>el.textContent==='Seçilenlerle MP4 indir').events.click({});
+  assert.equal(result.container,'mp4');
+  assert.deepEqual(visible(result.mediaTracks),{audio:['audio-tr','audio-en'],subtitles:['manual:tr','auto:tr']});
+
+  // A slow secondary lookup must not hide the native card. Both cards retain their own download selection.
+  const providerPanel=new Element('root');providerPanel.ownerDocument=root.ownerDocument;
+  let finishSecondary;
+  const secondary=new Promise(resolve=>{finishSecondary=resolve;});
+  const native={height:720,label:'720p',container:'mp4',streamKey:'c'.repeat(64),trackGroup:'standalone'};
+  const alternative={height:720,label:'720p',container:'mp4',videoId:'hls-v',audioId:'hls-a'};
+  cards.createList(providerPanel,{send:({provider})=>provider==='biyom'?Promise.resolve({ok:true,options:[native],
+   trackGroups:[{id:'standalone',audio:[tr],subtitles:[sub]}]}):secondary,
+   onDownload:request=>{result=request;}}).setSources([{stream:'HLS',url:'https://cdn.test/dual.m3u8'}]);
+  await wait();
+  assert.equal(walk(providerPanel).filter(el=>el.className==='choice-provider').length,3);
+  finishSecondary({ok:true,options:[alternative]});
+  await wait();
+  const choices=walk(providerPanel).filter(el=>el.className==='choice');
+  assert.deepEqual(choices.map(el=>walk(el).find(node=>node.className==='choice-provider').textContent),['Biyom','yt-dlp','Biyom','Biyom']);
+  choices[0].events.click({});assert.equal(result.streamKey,native.streamKey);
+  choices[1].events.click({});assert.equal(result.videoId,alternative.videoId);
+  choices[2].events.click({});assert.equal(result.container,'mka');assert.deepEqual(visible(result.mediaTracks.audio),[tr.id]);
+  choices[3].events.click({});assert.equal(result.container,'srt');assert.deepEqual(visible(result.mediaTracks.subtitles),[sub.id]);
+ });
+ await check('YouTube çoklu ses ve otomatik altyazı seçimini MKV olarak iletir',async()=>{
+  const url='https://www.youtube.com/watch?v=BiyomSubs01';
+  const handled=[];
+  chrome.runtime.sendNativeMessage=async(_host,request)=>{handled.push(request);return {ok:true,message:'eklendi'};};
+  const frame={...sender(0,'captions'),url};
+  navigation={url,documentId:'captions'};tabUrl=url;
+  const request={type:'AKIS_YOUTUBE_DOWNLOAD',url,height:1080,container:'mkv',videoId:'137',audioId:'140-tr',
+    mediaTracks:{audio:['140-tr','140-en'],subtitles:['manual:tr','auto:tr']}};
+  try {
+   assert.equal((await message(request,frame)).ok,true);
+   assert.deepEqual(visible(handled[0].mediaTracks),request.mediaTracks);
+   assert.equal((await message({...request,container:'mp4'},frame)).ok,true);
+   assert.equal((await message({...request,mediaTracks:{audio:['a','a'],subtitles:[]}},frame)).ok,false);
+   assert.equal(handled.length,2);
+  } finally {navigation=null;tabUrl='https://site.test/page';}
+ });
  await check('HLS/DASH yalnızca gözlendiği video çerçevesinden aktarılır',async()=>{
   const url='https://cdn.test/playlist.mpd';
   const received=[];
@@ -321,12 +435,15 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     const inspect={type:'AKIS_STREAM_FORMATS',tabId:7,frameId:2,documentId:'fixture-inner',url:hls};
     assert.equal((await message({...inspect,url:stale},popup)).ok,false);
     assert.equal((await message({...inspect,documentId:'old-document'},popup)).ok,false);
-    assert.equal((await message(inspect,popup)).ok,true);
+    assert.equal((await message({...inspect,provider:'biyom'},popup)).ok,true);
+    assert.equal((await message({...inspect,provider:'yt-dlp'},popup)).ok,true);
+    assert.equal((await message({...inspect,provider:'unknown'},popup)).ok,false);
     assert.equal((await message({...inspect,type:'AKIS_STREAM_DOWNLOAD',height:720,container:'mp4',videoId:'v-1'},popup)).ok,true);
     const iframe=received.filter(request=>request.url===hls);
-    assert.deepEqual(iframe.map(r=>r.action),['inspect-stream','download-stream']);
+    assert.deepEqual(iframe.map(r=>r.action),['inspect-stream','inspect-stream','download-stream']);
+    assert.deepEqual(iframe.slice(0,2).map(request=>request.provider).sort(),['biyom','yt-dlp']);
     for (const request of iframe) assert.equal(request.sourcePage,'https://embed.test/player');
-    assert.equal(received.filter(request=>request.url===dash).length,1);
+    assert.deepEqual(received.filter(request=>request.url===dash).map(request=>request.provider).sort(),['biyom','yt-dlp']);
     assert.ok(received.every(request=>request.url!==stale));
   } finally {frames=[];}
  });
@@ -355,18 +472,46 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.deepEqual(Array.from(sources,source=>source.url),[master,other]);
     assert.equal(sources[0].hlsMaster,true);
     assert.equal(sources[0].children.length,2);
-    const formats=await message({type:'AKIS_STREAM_FORMATS',url:master},from);
+    const formats=await message({type:'AKIS_STREAM_FORMATS',url:master,provider:'biyom'},from);
     const best=formats.options.find(option=>option.container==='mp4');
     assert.equal(best.height,720);assert.equal(best.label,'720p · 25 FPS · H.264 · Türkçe ses');
-    assert.ok(received.every(request=>request.url!==master && request.url!==video && request.url!==audio));
-    assert.equal(received.filter(request=>request.url===other && request.action==='inspect-stream').length,1);
+    assert.ok(received.every(request=>request.url!==video && request.url!==audio));
+    assert.deepEqual(received.filter(request=>request.url===master).map(request=>request.provider),['yt-dlp']);
+    assert.deepEqual(received.filter(request=>request.url===other && request.action==='inspect-stream')
+      .map(request=>request.provider).sort(),['biyom','yt-dlp']);
     const selection={type:'AKIS_STREAM_DOWNLOAD',url:master,height:720,container:'mp4',videoPlaylist:video,audioPlaylist:audio};
     assert.equal((await message({...selection,videoPlaylist:other},from)).ok,false);
     assert.equal((await message(selection,from)).ok,true);
-    const handoffs=received.filter(request=>request.url===master);
+    const handoffs=received.filter(request=>request.url===master && request.action==='download-stream');
     assert.equal(handoffs.length,1);
     assert.equal(handoffs[0].hlsVideoPlaylist,video);assert.equal(handoffs[0].hlsAudioPlaylist,audio);
   } finally {frames=[];hlsBodies.clear();}
+ });
+ await check('HLS MP4 kartına aynı oynatıcının altyazısını ekler ve değişen adresi reddeder',async()=>{
+  const url='https://cdn.test/page-captions.m3u8', caption='https://cdn.test/caption.vtt';
+  const from=sender(11,'page-captions');
+  frames=[{frameId:11,documentId:'page-captions',url:from.url}];
+  const player={url,subtitles:[{url:caption,label:'Türkçe',language:'tr'}]};
+  playerSources.set(11,{items:[player]});
+  const streamKey='a'.repeat(64), received=[];
+  chrome.runtime.sendNativeMessage=async(host,request)=>{
+    received.push(request);
+    return {ok:true,options:[{height:720,container:'mp4',streamKey}]};
+  };
+  try {
+    handlers.headers({tabId:7,frameId:11,documentId:'page-captions',type:'xmlhttprequest',method:'GET',
+      statusCode:200,url,responseHeaders:[{name:'Content-Type',value:'application/vnd.apple.mpegurl'}]});
+    await wait();
+    const result=await message({type:'AKIS_STREAM_FORMATS',url,provider:'biyom'},from);
+    const track=result.trackGroups[0].subtitles[0];
+    assert.equal(track.label,'Türkçe');assert.equal(track.url,undefined);
+    const request={type:'AKIS_STREAM_DOWNLOAD',url,height:720,container:'mp4',streamKey,
+      mediaTracks:{audio:[],subtitles:[track.id]}};
+    assert.equal((await message(request,from)).ok,true);
+    assert.equal(received.at(-1).mediaTracks.external[0].url,caption);
+    player.subtitles=[{url:'https://cdn.test/changed.vtt'}];
+    assert.equal((await message(request,from)).ok,false);
+  } finally {frames=[];playerSources.clear();}
  });
  await check('Eksik çözünürlüklü HLS ana listesi yerel çözümleyicide tamamlanır',async()=>{
   const url='https://cdn.test/partial-quality/master.m3u8', selected='https://cdn.test/partial-quality/high.m3u8';
@@ -389,10 +534,10 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     const list=await message({type:'AKIS_TAB_SOURCES',tabId:7},popup);
     assert.equal(list.candidates[0].playerMatch,true);
     assert.equal(list.candidates[0].height,undefined);
-    const formats=await message({type:'AKIS_STREAM_FORMATS',url},from);
+    const formats=await message({type:'AKIS_STREAM_FORMATS',url,provider:'biyom'},from);
     assert.equal(formats.options[0].height,720);
     assert.equal(formats.options[0].streamKey,'d'.repeat(64));
-    assert.equal(requests.filter(request=>request.action==='inspect-stream').length,1);
+    assert.equal(requests.filter(request=>request.action==='inspect-stream' && request.provider==='biyom').length,1);
   } finally {frames=[];hlsBodies.clear();playerSources.clear();}
  });
  await check('Araç çubuğu çözünürlüğü yalnızca kaynak adresi oynatıcıyla aynıysa gösterir',async()=>{
@@ -485,7 +630,7 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
     assert.deepEqual(received,[first,second]);
     handlers.removed(tabId);
     await wait();
-    assert.ok(!memory['akis-quality-cache-v3'].some(([key])=>key.startsWith('42:')));
+    assert.ok(!memory['akis-quality-cache-v7'].some(([key])=>key.startsWith('42:')));
   } finally {resolveFirst(firstResult);navigation=null;tabUrl='https://site.test/page';}
  });
  await check('Başarısız arka plan sorgusu menüden yeniden denenebilir',async()=>{

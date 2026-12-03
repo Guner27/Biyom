@@ -9,8 +9,9 @@ namespace Biyom.Bridge;
 
 public sealed record StreamPiece(Uri Address, long? Offset = null, long? Length = null, double Seconds = 0,
     bool Initialization = false, bool Discontinuity = false);
-public sealed record StreamTrack(string Label, StreamPiece[] Pieces, bool Hls);
-public sealed record StreamPlan(StreamTrack[] Tracks, bool RequiresAudio, double DurationSeconds = 0);
+public sealed record StreamTrack(string Label, StreamPiece[] Pieces, bool Hls, string Kind = "",
+    string Language = "", string Title = "", string SubtitleFormat = "");
+public sealed record StreamPlan(StreamTrack[] Tracks, bool RequiresAudio, double DurationSeconds = 0, double? AudioEndTolerance = null);
 
 public static partial class StreamManifest
 {
@@ -20,7 +21,8 @@ public static partial class StreamManifest
     private const int ManifestLimit = 2 * 1024 * 1024;
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private sealed record Choice(int Height, double Fps, string Codec, string Language, bool Mp4, bool HasAudio,
-        Uri? Video = null, Uri? Audio = null, string VideoId = "", string AudioId = "")
+        Uri? Video = null, Uri? Audio = null, string VideoId = "", string AudioId = "",
+        string AudioGroup = "", string SubtitleGroup = "")
     {
         public string Key => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join('\n', Video?.AbsoluteUri, Audio?.AbsoluteUri, VideoId, AudioId))));
@@ -38,13 +40,18 @@ public static partial class StreamManifest
 
     public static async Task<VideoOption[]> InspectAsync(string url, string mime, string sourcePage, CancellationToken token,
         string? toolsRoot = null)
+        => (await InspectTracksAsync(url, mime, sourcePage, token, toolsRoot)).Video;
+
+    public static async Task<(VideoOption[] Video, MediaTrackGroup[] TrackGroups)> InspectTracksAsync(
+        string url, string mime, string sourcePage, CancellationToken token, string? toolsRoot = null)
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = true });
         var (choices, document) = await ReadAsync(url, mime, FetchAsync, token);
         var ordered = choices.OrderByDescending(choice => choice.Height).Take(20);
         if (document is DashDocument dash) ordered = ordered.Where(dash.CanPlan);
-        var options = await FillMissingHeightsAsync(ordered.ToArray(), document, new Uri(url), sourcePage, toolsRoot, token);
-        return options.OrderByDescending(choice => choice.Height).SelectMany(choice =>
+        var options = await FillMissingMetadataAsync(ordered.ToArray(), document, new Uri(url), sourcePage, toolsRoot, token);
+        var catalog = new Dictionary<string, MediaTrackGroup>();
+        var video = options.OrderByDescending(choice => choice.Height).SelectMany(choice =>
             (choice.Mp4 ? new[] { "mp4", "mkv" } : ["mkv"]).Select(container =>
             {
                 var label = new List<string> { choice.Height > 0 ? $"{choice.Height}p" : "Kaynak kalitesi" };
@@ -52,9 +59,13 @@ public static partial class StreamManifest
                 if (choice.Codec.Length > 0) label.Add(choice.Codec);
                 if (!choice.HasAudio) label.Add("Yalnızca görüntü");
                 if (choice.Language.Length > 0) label.Add("Ses " + choice.Language);
+                var (group, defaultAudio) = ExtraOptions(choice, document);
+                if (group is not null && (catalog.ContainsKey(group.Id) || catalog.Count < 6)) catalog.TryAdd(group.Id, group);
                 return new VideoOption(choice.Height, string.Join(" · ", label), container, VideoCodec:choice.Codec,
-                    FrameRate:choice.Fps, HasAudio:choice.HasAudio, StreamKey:choice.Key);
+                    FrameRate:choice.Fps, HasAudio:choice.HasAudio, StreamKey:choice.Key,
+                    TrackGroup:group is not null && catalog.ContainsKey(group.Id) ? group.Id : "", DefaultAudio:defaultAudio);
             })).ToArray();
+        return (video, catalog.Values.ToArray());
 
         async Task<HttpResponseMessage> FetchAsync(Uri uri, CancellationToken token)
         {
@@ -66,7 +77,8 @@ public static partial class StreamManifest
     }
 
     public static async Task<StreamPlan> ResolveAsync(string url, string mime, string key, int height, string container,
-        string hlsVideo, string hlsAudio, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, CancellationToken token)
+        string hlsVideo, string hlsAudio, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, CancellationToken token,
+        MediaSelection? selection = null)
     {
         var (choices, document) = await ReadAsync(url, mime, fetch, token);
         var choice = choices.FirstOrDefault(choice =>
@@ -74,10 +86,18 @@ public static partial class StreamManifest
             (key.Length > 0 ? string.Equals(choice.Key, key, StringComparison.OrdinalIgnoreCase) :
                 choice.Video?.AbsoluteUri == hlsVideo && (choice.Audio?.AbsoluteUri ?? "") == hlsAudio));
         if (choice is null) throw new InvalidDataException("Seçilen yayın kalitesi değişti. Tarayıcıdan yeniden seçin.");
-        if (document is DashDocument dash) return dash.Plan(choice);
+        bool standalone = selection?.IsStandalone(container) == true;
+        if (selection is not null && (!selection.IsValid || !standalone && container is not ("mkv" or "mp4") || key.Length == 0))
+            throw new InvalidDataException("Ses ve altyazı seçimi geçersiz.");
+        if (document is DashDocument dash)
+        {
+            var plan = dash.Plan(choice, selection, standalone);
+            return standalone ? plan with { Tracks = plan.Tracks.Where(track => track.Kind == (container == "mka" ? "audio" : "subtitle")).ToArray() } : plan;
+        }
         var (uri, lines) = ((Uri, string[]))document;
         var video = choice.Video == uri ? ParseHlsTrack(uri, lines) : await ReadHlsTrackAsync(choice.Video!, fetch, token);
         double videoSeconds = video.Sum(piece => piece.Seconds);
+        if (selection is not null) return await PlanHlsExtraAsync(choice, uri, lines, video, videoSeconds, selection, standalone, fetch, token);
         if (choice.Audio is null) return new([new("Ses ve görüntü", video, true)], false, videoSeconds);
         var audio = await ReadHlsTrackAsync(choice.Audio, fetch, token);
         return new([new("Görüntü", video, true), new("Ses", audio, true)], true, Math.Max(videoSeconds, audio.Sum(piece => piece.Seconds)));
@@ -168,7 +188,8 @@ public static partial class StreamManifest
             if (height is < 0 or > 8640) continue;
             var video = Link(uri, lines[index + 1]);
             var renditions = attributes.TryGetValue("AUDIO", out string? group)
-                ? sounds.Where(sound => sound.GetValueOrDefault("GROUP-ID") == group).Take(6).ToArray() : [];
+                ? sounds.Where(sound => sound.GetValueOrDefault("GROUP-ID") == group)
+                    .OrderByDescending(sound => sound.GetValueOrDefault("DEFAULT") == "YES").Take(6).ToArray() : [];
             if (renditions.Length == 0) Add(null, "");
             foreach (var sound in renditions)
                 Add(sound.TryGetValue("URI", out var link) && link.Length > 0 ? Link(uri, link) : null,
@@ -178,7 +199,8 @@ public static partial class StreamManifest
             {
                 if (audio == video) audio = null;
                 choices.Add(new(height, FrameRate(attributes.GetValueOrDefault("FRAME-RATE")), codec, SafeLabel(language),
-                    codec.Length == 0 || Mp4Video(codec), true, video, audio));
+                    codec.Length == 0 || Mp4Video(codec), true, video, audio,
+                    AudioGroup:attributes.GetValueOrDefault("AUDIO", ""), SubtitleGroup:attributes.GetValueOrDefault("SUBTITLES", "")));
             }
         }
         if (choices.Count > 0) return choices.DistinctBy(choice => choice.Key).ToArray();

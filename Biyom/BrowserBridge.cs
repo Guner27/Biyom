@@ -9,10 +9,10 @@ public sealed class BrowserBridge : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private readonly Task worker;
-    public BrowserBridge(Func<BrowserRequest, CancellationToken, Task<BridgeReply>> handle)
+    public BrowserBridge(Func<BrowserRequest, string?, CancellationToken, Task<BridgeReply>> handle)
         => worker = Task.Run(() => ListenAsync(handle));
 
-    private async Task ListenAsync(Func<BrowserRequest, CancellationToken, Task<BridgeReply>> handle)
+    private async Task ListenAsync(Func<BrowserRequest, string?, CancellationToken, Task<BridgeReply>> handle)
     {
         using var clients = new SemaphoreSlim(4);
         var handlers = new List<Task>();
@@ -41,7 +41,7 @@ public sealed class BrowserBridge : IDisposable
         finally { await Task.WhenAll(handlers); }
     }
 
-    private async Task HandleAsync(NamedPipeServerStream pipe, Func<BrowserRequest, CancellationToken, Task<BridgeReply>> handle,
+    private async Task HandleAsync(NamedPipeServerStream pipe, Func<BrowserRequest, string?, CancellationToken, Task<BridgeReply>> handle,
         SemaphoreSlim clients)
     {
         try
@@ -51,16 +51,38 @@ public sealed class BrowserBridge : IDisposable
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(72));
                 BridgeReply reply;
+                string? imagePath = null;
                 try
                 {
                     var request = await Protocol.ReadAsync<BrowserRequest>(pipe, timeout.Token);
                     Protocol.Validate(request);
+                    if (request.Action == "offer-image")
+                    {
+                        string staging = Path.Combine(Protocol.DataDirectory, "BrowserImages");
+                        Directory.CreateDirectory(staging);
+                        DownloadStorage.EnsureRegularDirectory(staging);
+                        string path = Path.Combine(staging, $".{Guid.NewGuid():N}.biyom-part");
+                        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                            BrowserImage.ChunkBytes, FileOptions.Asynchronous);
+                        imagePath = path;
+                        await BrowserImage.ReceiveAsync(pipe, file, request.ImageLength, timeout.Token);
+                        file.Flush(flushToDisk: true);
+                    }
                     if (Protocol.WaitsForDownloadConfirmation(request.Action))
                         timeout.CancelAfter(Timeout.InfiniteTimeSpan);
-                    reply = await handle(request, timeout.Token);
+                    reply = await handle(request, imagePath, timeout.Token);
                 }
                 catch (Exception ex) when (ex is ArgumentException or JsonException or InvalidDataException or UnauthorizedAccessException or IOException)
                 { reply = new(false, ex.Message); }
+                finally
+                {
+                    if (imagePath is not null)
+                    {
+                        try { File.Delete(imagePath); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        { DownloadStorage.Log(null, ex, "image-cleanup"); }
+                    }
+                }
                 await Protocol.WriteAsync(pipe, reply, timeout.Token);
             }
         }

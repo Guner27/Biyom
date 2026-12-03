@@ -68,7 +68,7 @@ public partial class MainWindow : Window
         LoadState();
         if (stateWritable)
         {
-            foreach (var job in jobs.Where(job => !job.UsesMediaTool && job.Status == "Tamamlandı"))
+            foreach (var job in jobs.Where(job => job.Status == "Tamamlandı"))
                 DownloadStorage.TryCleanupCompleted(job, listPersisted: true);
             DownloadStorage.CleanupOrphans(jobs, jobs.Select(job => job.Folder).Append(DefaultFolder), DateTime.UtcNow);
         }
@@ -87,7 +87,8 @@ public partial class MainWindow : Window
             var saved = JsonSerializer.Deserialize<List<DownloadJob>>(File.ReadAllText(statePath)) ?? [];
             foreach (var j in saved)
             {
-                if (!Uri.TryCreate(j.Url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https")) continue;
+                if (j.IsBrowserImage ? j.Url is not ("blob:" or "data:") || j.BrowserImageLength > BrowserImage.MaxBytes :
+                    !Uri.TryCreate(j.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) continue;
                 if (!Path.IsPathFullyQualified(j.Folder)) continue;
                 j.FileName = DownloadEngine.SafeName(j.FileName);
                 DownloadStorage.UseExistingArtifacts(j);
@@ -119,11 +120,18 @@ public partial class MainWindow : Window
         }
     }
     private bool stateWritable = true;
-    private void SaveState()
+    private void SaveState() => TrySaveState();
+
+    private bool TrySaveState()
     {
-        try { if (stateWritable) PersistJobList(); }
+        if (!stateWritable) return false;
+        try { PersistJobList(); return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { Footer.Text = T("İndirme listesi kaydedilemedi."); DownloadStorage.Log(null, ex, "list-save"); }
+        {
+            Footer.Text = T("İndirme listesi kaydedilemedi.");
+            DownloadStorage.Log(null, ex, "list-save");
+            return false;
+        }
     }
 
     private void PersistJobList()
@@ -141,7 +149,7 @@ public partial class MainWindow : Window
 
     private async void Add_Click(object sender, RoutedEventArgs e) => await ShowAddDialogAsync(null, CancellationToken.None);
 
-    private async Task<BridgeReply> ShowAddDialogAsync(BrowserRequest? request, CancellationToken token)
+    private async Task<BridgeReply> ShowAddDialogAsync(BrowserRequest? request, CancellationToken token, string? imagePath = null)
     {
         if (!await WaitForSettingsAsync(token)) return new(false, "Aktarım iptal edildi.");
         if (downloadDialog is not null || bulkDialogOpen)
@@ -154,14 +162,18 @@ public partial class MainWindow : Window
             bool youtube = request?.Action == "download-youtube";
             bool stream = request?.Action == "download-stream";
             bool media = youtube || stream || request?.Action == "download";
-            bool image = request is { Action: "offer-file", Mime: "image/*" };
-            string name = media ? MediaName(request!, youtube || stream) : request?.FileName ?? "";
+            bool browserImage = request?.Action == "offer-image";
+            bool image = browserImage || request is { Action: "offer-file", Mime: "image/*" };
+            int imageLength = browserImage ? request!.ImageLength : 0;
+            string extension = browserImage ? DownloadEngine.BrowserImageExtension(request!.Mime) : "";
+            string name = browserImage ? "görsel" + extension : media ? MediaName(request!, youtube || stream) : request?.FileName ?? "";
             string format = request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
+                request is { Container: "mka" } ? "MKA · Ses" : request is { Container: "srt" } ? "SRT · Altyazı" :
                 youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {(request.Height > 0 ? $"{request.Height}p" : "Kaynak kalitesi")}" : "";
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
-                requiredExtension: youtube || stream ? "." + request!.Container : "", formatDescription: format,
-                image: image, sourcePage: request?.SourcePage ?? "");
+                requiredExtension: youtube || stream ? "." + request!.Container : extension, formatDescription: format,
+                image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength);
             downloadDialog = dialog;
             GuardSettingsInput(dialog);
             using var registration = token.Register(() => Dispatcher.BeginInvoke(() =>
@@ -175,21 +187,34 @@ public partial class MainWindow : Window
                 DateAdded = DateTimeOffset.UtcNow,
                 Url = dialog.Address, Folder = dialog.Destination, FileName = dialog.DownloadName,
                 MediaOnly = media, ImageOnly = image, GeneralFile = !media, QueueName = dialog.QueueName, CategoryOverride = dialog.SelectedCategory,
+                BrowserImageLength = imageLength, Total = browserImage ? imageLength : null,
                 Status = dialog.StartNow ? "Kuyrukta" : "Bekletiliyor",
-                UseServerName = !media && dialog.UseServerName, BrowserRequestId = request?.RequestId ?? "",
+                UseServerName = !media && !browserImage && dialog.UseServerName, BrowserRequestId = request?.RequestId ?? "",
                 SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? dialog.Address : "",
                 Cookie = media ? "" : request?.Cookie ?? "", NeedsSession = !media && request?.Cookie.Length > 0,
                 Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "",
                 Youtube = youtube, StreamMime = stream ? request!.Mime : "", VideoHeight = request?.Height ?? 0,
                 AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv",
-                VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", StreamKey = request?.StreamKey ?? "",
+                VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", SelectedMediaTracks = request?.MediaTracks, StreamKey = request?.StreamKey ?? "",
                 HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
             };
-            jobs.Add(job);
-            try { PersistJobList(); }
+            try
+            {
+                if (browserImage)
+                {
+                    if (imagePath is null || new FileInfo(imagePath).Length != imageLength)
+                        throw new IOException("Tarayıcı görseli eksik aktarıldı.");
+                    DownloadStorage.PrepareArtifacts(job);
+                    DownloadStorage.RequireSpace(DownloadStorage.ArtifactFolder(job), imageLength);
+                    File.Move(imagePath, job.PartPath, overwrite: false);
+                }
+                jobs.Add(job);
+                PersistJobList();
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 jobs.Remove(job);
+                if (browserImage) Discard(job);
                 DownloadStorage.Log(job, ex, "list-save");
                 var message = T("İndirme kaydedilemedi.");
                 if (request is null) MessageBox.Show(this, message, "Biyom");
@@ -209,7 +234,7 @@ public partial class MainWindow : Window
         finally { downloadDialog = null; }
     }
 
-    public async Task<BridgeReply> AcceptBrowserRequest(BrowserRequest request, CancellationToken token)
+    public async Task<BridgeReply> AcceptBrowserRequest(BrowserRequest request, CancellationToken token, string? imagePath = null)
     {
         if (closing || token.IsCancellationRequested) return new(false, "Biyom kapanıyor. Yeniden deneyin.");
         Protocol.Validate(request);
@@ -228,7 +253,7 @@ public partial class MainWindow : Window
             if (!await WaitForSettingsAsync(token)) return new(false, "Toplu ekleme iptal edildi.");
             return ShowBulkDialog(request.Links!, request.SourcePage, request.RequestId, token);
         }
-        return await ShowAddDialogAsync(request, token);
+        return await ShowAddDialogAsync(request, token, imagePath);
     }
 
     private static string MediaName(BrowserRequest request, bool converted)
@@ -321,7 +346,9 @@ public partial class MainWindow : Window
             if (cancelled.Remove(j.Id)) Discard(j);
             if (j.Status != "Duraklatıldı") j.ResumeOnSchedule = false;
             j.TransferStage = ""; j.IsProcessing = false; j.ProcessingPercent = null; j.StopSpeedMeasurement();
-            j.Refresh(); SaveState(); UpdateView();
+            j.Refresh();
+            if (TrySaveState() && j.Status == "Tamamlandı") DownloadStorage.TryCleanupCompleted(j, listPersisted: true);
+            UpdateView();
             CompleteProgress(j);
             NotifyFinished(j);
             Pump();
@@ -395,8 +422,9 @@ public partial class MainWindow : Window
         j.ResumeOnSchedule = false;
         try
         {
-            if (j.UsesMediaTool) DownloadStorage.RemoveYoutubeParts(j);
-            else DownloadStorage.RemoveParts(j);
+            DownloadStorage.RemoveArtifacts(j);
+            j.UsesLegacyArtifacts = false;
+            j.ArtifactBrand = "biyom";
             j.Parts = [];
             j.MediaTracks = [];
             j.MediaPartLanes = [];

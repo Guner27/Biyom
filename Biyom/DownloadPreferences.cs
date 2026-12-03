@@ -35,7 +35,7 @@ internal sealed class DownloadPreferences
     public static string Category(string fileName) => IsImageName(fileName) ? "Görüntü" : Path.GetExtension(fileName).ToLowerInvariant() switch
     {
         ".mp4" or ".mkv" or ".webm" or ".mov" or ".avi" or ".m4v" or ".ogv" or ".wmv" => "Video",
-        ".mp3" or ".wav" or ".m4a" or ".flac" or ".aac" or ".ogg" or ".opus" or ".wma" => "Müzik",
+        ".mp3" or ".wav" or ".m4a" or ".mka" or ".flac" or ".aac" or ".ogg" or ".opus" or ".wma" => "Müzik",
         ".zip" or ".rar" or ".7z" or ".tar" or ".gz" or ".bz2" or ".xz" => "Arşiv",
         ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".txt" or ".csv" or ".odt" or ".epub" or ".rtf" => "Belge",
         ".apk" => "APK",

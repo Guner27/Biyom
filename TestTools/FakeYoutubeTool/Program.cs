@@ -7,6 +7,45 @@ if (args.Length == 1 && args[0] is "--version" or "-version")
     return;
 }
 
+bool selectedTracks = args.Any(arg => arg.EndsWith("v=BiyomSubs01", StringComparison.Ordinal) || arg.EndsWith("v=BiyomSubs02", StringComparison.Ordinal));
+if (selectedTracks)
+{
+    const string captions = "WEBVTT\r\nKind: captions\r\n\r\n" +
+        "00:00:00.100 --> 00:00:00.200\r\n\r\n" +
+        "00:00:00.250 --> 00:00:00.800\r\n \r\nBirinci\r\n\r\n" +
+        "00:00:01.250 --> 00:00:01.900\r\nİkinci\r\n";
+    if (args.Contains("--dump-single-json"))
+    {
+        if (args.Contains("-f") && !args.Contains("--audio-multistreams")) throw new Exception("Multiple audio estimate options missing.");
+        Console.WriteLine("""
+            {"duration":5,"filesize":100000,"formats":[
+            {"height":180,"format_id":"video","vcodec":"avc1","acodec":"none","ext":"mp4"},
+            {"format_id":"audio-tr","vcodec":"none","acodec":"aac","ext":"m4a","language":"tr"},
+            {"format_id":"audio-en","vcodec":"none","acodec":"aac","ext":"m4a","language":"en"}],
+            "subtitles":{"tr":[{"ext":"vtt","name":"Türkçe"}]},
+            "automatic_captions":{"tr":[{"ext":"vtt","name":"Türkçe"}]}}
+            """);
+        return;
+    }
+    string outputTemplate = args[Array.IndexOf(args, "-o") + 1];
+    if (args.Contains("--skip-download"))
+    {
+        if (args[Array.IndexOf(args, "--sub-langs") + 1] != "^tr$") throw new Exception("Loose subtitle match.");
+        bool automatic = args.Contains("--write-auto-subs");
+        if (!automatic && !args.Contains("--write-subs")) throw new Exception("Subtitle type missing.");
+        if (automatic && args.Any(arg => arg.EndsWith("v=BiyomSubs02", StringComparison.Ordinal))) return;
+        await File.WriteAllTextAsync(outputTemplate.Replace(".%(ext)s", ".tr.vtt"), captions);
+        return;
+    }
+    string selector = args[Array.IndexOf(args, "-f") + 1];
+    if (!args.Contains("--audio-multistreams") || selector != "bv*[format_id=\"video\"]+ba[format_id=\"audio-tr\"]+ba[format_id=\"audio-en\"]")
+        throw new Exception("Multiple audio selection did not survive.");
+    string output = outputTemplate.Replace("%(ext)s", "mkv");
+    File.Copy(Environment.GetEnvironmentVariable("BIYOM_YOUTUBE_TEST_MEDIA")!, output, overwrite: true);
+    Console.WriteLine(output);
+    return;
+}
+
 if(args.Contains("--dump-single-json")){
  if(args.Any(arg=>arg.Contains("D1skFull_01"))){
   Console.WriteLine("""{"requested_formats":[{"filesize":2000000000000000},{"filesize_approx":1000000000000000}]}""");

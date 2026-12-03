@@ -85,7 +85,7 @@ public partial class App : Application
                 window.Close();
             };
         }
-        bridge = new BrowserBridge((request, token) => window.Dispatcher.InvokeAsync(() => window.AcceptBrowserRequest(request, token), cancellationToken: token, priority: System.Windows.Threading.DispatcherPriority.Normal).Task.Unwrap());
+        bridge = new BrowserBridge((request, imagePath, token) => window.Dispatcher.InvokeAsync(() => window.AcceptBrowserRequest(request, token, imagePath), cancellationToken: token, priority: System.Windows.Threading.DispatcherPriority.Normal).Task.Unwrap());
         if (e.Args.Contains("--from-browser")) window.StartInBackground();
         else window.Show();
     }

@@ -48,9 +48,9 @@ async function streamPage(tabId,frameId,documentId,fallback) {
   return httpFileUrl(frame?.url || fallback)?.href || '';
 }
 
-function streamFormats(scope,source,sourcePage,foreground) {
+function streamFormats(scope,source,sourcePage,foreground,provider) {
   return quality.get(scope.slice(PREFIX.length),{action:'inspect-stream',url:source.url,
-    mime:source.mime,sourcePage},foreground);
+    mime:source.mime,sourcePage,...(provider?{provider}:{})},foreground);
 }
 
 async function prepareStream(details,media,scope) {
@@ -59,10 +59,11 @@ async function prepareStream(details,media,scope) {
   const sourcePage = await streamPage(tabId,frameId,documentId,details.documentUrl || details.initiator);
   if (!sourcePage || AkisMedia.youtubePage(sourcePage) ||
       (!details.documentUrl && AkisMedia.youtubePage((await chrome.tabs.get(tabId).catch(() => null))?.url))) return;
+  let needsNative = true;
   if (media.stream === 'HLS') {
     await hls.prepare(scope,media);
     const preview = hls.info(scope,media.url);
-    if (preview?.options.length && !preview.missingVideoQuality) return;
+    needsNative = !preview?.options.length || preview.missingVideoQuality || preview.hasExtraTracks;
     const manifests = await stored(tabId,frameId,documentId);
     const master = manifests.find(item => item.stream === 'HLS' && item.url !== media.url && AkisHls.masterName(item.name));
     if (master) await hls.prepare(scope,master);
@@ -70,7 +71,46 @@ async function prepareStream(details,media,scope) {
   const current = grouped(await stored(tabId,frameId,documentId),scope);
   if (!current.some(item => item.url === media.url)) return;
   if (sourcePage !== await streamPage(tabId,frameId,documentId,details.documentUrl || details.initiator)) return;
-  await streamFormats(scope,media,sourcePage,false);
+  if (needsNative) void streamFormats(scope,media,sourcePage,false,'biyom');
+  await streamFormats(scope,media,sourcePage,false,'yt-dlp');
+}
+
+async function pageSubtitles(tabId, frameId, documentId, source) {
+  const scope=keyFor(tabId,frameId,documentId);
+  const streams=grouped(await stored(tabId,frameId,documentId),scope).filter(item=>item.stream==='HLS');
+  const playerSource=streams.find(item=>item.url===source.url);
+  if (!playerSource) return [];
+  const target=documentId ? {documentId} : {frameId};
+  const reply=await chrome.tabs.sendMessage(tabId,{type:'AKIS_PLAYER_SOURCES'},target).catch(()=>null);
+  const items=Array.isArray(reply?.items)?reply.items:[];
+  const linked=items.filter(item=>AkisMedia.matchesPlayer(playerSource,item?.url));
+  const player=linked.length===1 ? linked[0] : linked.length===0 && items.length===1 && streams.length===1 &&
+    /^blob:/i.test(items[0]?.url || '') ? items[0] : null;
+  if (!Array.isArray(player?.subtitles)) return [];
+  const tracks=new Map();
+  for (const track of player.subtitles.slice(0,8)) {
+    const address=httpFileUrl(track?.url);
+    if (!address || address.href.length>4096 || source.url.startsWith('https:') && address.protocol!=='https:') continue;
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(address.href));
+    const id='page:'+Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const language=String(track.language||'').slice(0,32);
+    tracks.set(id,{id,url:address.href,label:String(track.label||language||'Altyazı').slice(0,64),language});
+  }
+  return [...tracks.values()];
+}
+
+function addPageSubtitles(reply, tracks) {
+  if (!reply?.ok || !tracks.length || !reply.options?.some(option=>option.streamKey)) return reply;
+  const groups=new Map((reply.trackGroups || []).map(group=>[group.id,group]));
+  const options=reply.options.map(option=>{
+    if (!option.streamKey) return option;
+    const id=option.trackGroup || 'page-subtitles';
+    const group=groups.get(id) || {id,audio:[],subtitles:[]};
+    groups.set(id,{...group,subtitles:[...new Map([...group.subtitles,...tracks.map(({url,...track})=>track)]
+      .map(track=>[track.id,track])).values()]});
+    return {...option,trackGroup:id};
+  });
+  return {...reply,options,trackGroups:[...groups.values()]};
 }
 
 async function tabMedia(tabId) {
@@ -83,7 +123,7 @@ async function tabMedia(tabId) {
     const items = Array.isArray(players?.items) ? players.items : [];
     return sources.map(media => {
       const linked = items.find(item => AkisMedia.matchesPlayer(media,item?.url));
-      const height = !media.stream && linked && Number.isInteger(linked.height) && linked.height > 0 && linked.height <= 8640
+      const height = linked && (!media.stream || !media.hlsMaster && media.url===linked.url) && Number.isInteger(linked.height) && linked.height > 0 && linked.height <= 8640
         ? linked.height : undefined;
       return {...media,frameId:frame.frameId,documentId:frame.documentId,playerMatch:!!linked,height};
     });
@@ -157,14 +197,20 @@ chrome.tabs.onRemoved.addListener(tab => { void clearTab(tab); });
 chrome.webRequest.onBeforeRequest.addListener(details => {
   if (details.type === 'main_frame') void clearTab(details.tabId);
 },{urls:['http://*/*','https://*/*'],types:['main_frame']});
-async function native(request) {
+async function native(request, chunks) {
   try {
-    if (!chrome.runtime.connectNative) return await chrome.runtime.sendNativeMessage(HOST,request);
+    if (!chrome.runtime.connectNative) {
+      if (chunks) return {ok:false,message:'Tarayıcı görsel aktarımını desteklemiyor.'};
+      return await chrome.runtime.sendNativeMessage(HOST,request);
+    }
     return await new Promise((resolve, reject) => {
       const port = chrome.runtime.connectNative(HOST);
       port.onMessage.addListener(response => { resolve(response); port.disconnect(); });
       port.onDisconnect.addListener(() => reject(new Error(chrome.runtime.lastError?.message || 'Biyom köprüsü kapandı.')));
-      port.postMessage(request);
+      try {
+        port.postMessage(request);
+        if (chunks) for (const data of chunks) port.postMessage({data});
+      } catch (error) { port.disconnect(); reject(error); }
     });
   }
   catch (error) {
@@ -293,19 +339,27 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       if (!url) return {ok:false,message:'Yayın kaynağı artık bu çerçevede bulunamadı. Listeyi yeniden açın.'};
       const context = stream ? {mime:source.mime,sourcePage:httpFileUrl(page)?.href || ''} : {};
       if (message.type === 'AKIS_STREAM_FORMATS') {
+        const provider = message.provider;
+        if (provider !== undefined && !['biyom','yt-dlp'].includes(provider))
+          return {ok:false,message:'İndirme sağlayıcısı geçersiz.'};
+        if (provider === 'yt-dlp') return streamFormats(scope,source,context.sourcePage,true,provider);
         if (source.stream === 'HLS') {
-          await hls.prepare(scope,source,true);
+          const tabId=popup?message.tabId:sender.tab.id, frameId=popup?message.frameId:sender.frameId;
+          const documentId=popup?message.documentId:sender.documentId;
+          const [,tracks]=await Promise.all([hls.prepare(scope,source,true),pageSubtitles(tabId,frameId,documentId,source)]);
           const preview = hls.info(scope,url);
-          if (preview?.options.length && !preview.missingVideoQuality) return {ok:true,options:preview.options};
-          const resolved = await streamFormats(scope,source,context.sourcePage,true);
+          if (preview?.options.length && !preview.missingVideoQuality && !preview.hasExtraTracks && !tracks.length) return {ok:true,options:preview.options};
+          const resolved = await streamFormats(scope,source,context.sourcePage,true,provider);
           return resolved?.ok && resolved.options?.length || !preview?.options.length
-            ? resolved : {ok:true,options:preview.options};
+            ? addPageSubtitles(resolved,tracks) : {ok:true,options:preview.options};
         }
-        return streamFormats(scope,source,context.sourcePage,true);
+        return streamFormats(scope,source,context.sourcePage,true,provider);
       }
       const height = message.height;
       const audioBitrate = message.audioBitrate ?? 0;
-      const valid = message.container === 'mp3'
+      const separate = message.container === 'mka' || message.container === 'srt';
+      const valid = separate ? stream && audioBitrate===0 && Number.isInteger(height) && height>=0 && height<=8640
+        : message.container === 'mp3'
         ? height === 0 && [320,256].includes(audioBitrate)
         : audioBitrate === 0 && Number.isInteger(height) && height >= (stream ? 0 : 1) && height <= 8640 && ['mp4','mkv'].includes(message.container);
       if (!valid)
@@ -331,9 +385,33 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
           (videoId && !track.test(videoId)) || (audioId && (!videoId || audioId===videoId || !track.test(audioId))) ||
           (audioBitrate && (videoId || stream)) || (stream && !videoId && !hlsSelection && !streamKey))
         return {ok:false,message:'Medya parçası seçimi geçersiz.'};
-      return native({action:stream?'download-stream':'download-youtube',url,title:String(message.title||'video').slice(0,512),
+      let mediaTracks;
+      if (message.mediaTracks !== undefined) {
+        const {audio,subtitles} = message.mediaTracks || {};
+        const validKeys = keys => Array.isArray(keys) && keys.length <= 8 &&
+          keys.every(key => typeof key === 'string' && track.test(key)) && new Set(keys).size === keys.length;
+        if ((!separate && !['mp4','mkv'].includes(message.container)) || (separate && !streamKey) ||
+            hlsSelection || (!streamKey && !videoId) ||
+            !validKeys(audio) || !validKeys(subtitles) || audio.length + subtitles.length === 0)
+          return {ok:false,message:'Ses ve altyazı seçimi geçersiz.'};
+        if (separate && (message.container==='mka' ? audio.length!==1 || subtitles.length!==0 : audio.length!==0 || subtitles.length!==1))
+          return {ok:false,message:'Tek bir ses veya altyazı seçin.'};
+        const pageIds=subtitles.filter(id=>id.startsWith('page:'));
+        let external;
+        if (pageIds.length) {
+          if (source?.stream!=='HLS' || !streamKey) return {ok:false,message:'Sayfa altyazısı bu yayın için kullanılamıyor.'};
+          const tracks=await pageSubtitles(popup?message.tabId:sender.tab.id,popup?message.frameId:sender.frameId,
+            popup?message.documentId:sender.documentId,source);
+          external=tracks.filter(track=>pageIds.includes(track.id));
+          if (external.length!==pageIds.length) return {ok:false,message:'Sayfa altyazısı değişti. Listeyi yeniden açın.'};
+        }
+        mediaTracks = {audio,subtitles,...(external?{external}:{})};
+      }
+      if (separate && !mediaTracks) return {ok:false,message:'Ses veya altyazı seçimi gerekli.'};
+      const title=String(message.title||'video')+(separate && message.trackLabel?' · '+String(message.trackLabel).slice(0,64):'');
+      return native({action:stream?'download-stream':'download-youtube',url,title:title.slice(0,512),
         requestId:crypto.randomUUID(),height,container:message.container,audioBitrate,videoId,audioId,
-        ...context,...hlsSelection,...(streamKey?{streamKey}:{})});
+        ...context,...hlsSelection,...(streamKey?{streamKey}:{}),...(mediaTracks?{mediaTracks}:{})});
     }
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);

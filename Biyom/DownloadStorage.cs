@@ -15,19 +15,76 @@ internal static class DownloadStorage
 
     internal static string? LogDirectory { get; set; }
 
-    internal static string StatePath(DownloadJob job) => Path.Combine(job.Folder, $".{job.Id:N}.{job.ArtifactBrand}-state");
-    internal static string ChunkFolder(DownloadJob job) => Path.Combine(job.Folder, $".{job.Id:N}.{job.ArtifactBrand}-chunks");
+    private const string AlternateWorkName = ".biyom-work";
+    private static string DataFolder
+    {
+        get
+        {
+            string? custom = Environment.GetEnvironmentVariable("BIYOM_DATA_HOME") ?? Environment.GetEnvironmentVariable("AKIS_DATA_HOME");
+            if (!string.IsNullOrWhiteSpace(custom)) return Path.GetFullPath(custom);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string current = Path.Combine(local, "Biyom");
+            string legacy = Path.Combine(local, "Akis");
+            return !Directory.Exists(current) && Directory.Exists(legacy) ? legacy : current;
+        }
+    }
+    private static string WorkRoot => Path.Combine(Path.GetFullPath(DataFolder), "Transfers");
+
+    internal static string ArtifactFolder(DownloadJob job)
+    {
+        if (job.UsesLegacyArtifacts) return job.Folder;
+        if (job.PreparedWorkFolder is { } prepared) return prepared;
+        var work = WorkRoot;
+        return string.Equals(VolumeRoot(job.Folder), VolumeRoot(work), StringComparison.OrdinalIgnoreCase)
+            ? work : Path.Combine(job.Folder, AlternateWorkName);
+    }
+
+    private static string? VolumeRoot(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows())
+        {
+            string existing = fullPath;
+            while (!Directory.Exists(existing) && Path.GetDirectoryName(existing) is { } parent) existing = parent;
+            var volume = new System.Text.StringBuilder(1024);
+            if (GetVolumePathName(existing, volume, (uint)volume.Capacity)) return volume.ToString();
+        }
+        return Path.GetPathRoot(fullPath);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumePathNameW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathName(string fileName, System.Text.StringBuilder volumePath, uint length);
+
+    internal static void PrepareArtifacts(DownloadJob job)
+    {
+        Directory.CreateDirectory(job.Folder);
+        string folder = ArtifactFolder(job);
+        if (job.UsesLegacyArtifacts) return;
+        var directory = Directory.CreateDirectory(folder);
+        EnsureRegularDirectory(folder);
+        if (OperatingSystem.IsWindows() && Path.GetFileName(folder) == AlternateWorkName)
+            directory.Attributes |= FileAttributes.Hidden;
+        job.PreparedWorkFolder = folder;
+    }
+
+    internal static string StatePath(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.Id:N}.{job.ArtifactBrand}-state");
+    internal static string ChunkFolder(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.Id:N}.{job.ArtifactBrand}-chunks");
     internal static string ChunkPath(DownloadJob job, int index) => Path.Combine(ChunkFolder(job), $"{index:D4}.part");
-    internal static string YoutubeFolder(DownloadJob job) => Path.Combine(job.Folder, $".{job.ArtifactBrand}-youtube-{job.Id:N}");
+    internal static string YoutubeFolder(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.ArtifactBrand}-youtube-{job.Id:N}");
 
     internal static void UseExistingArtifacts(DownloadJob job)
     {
         if (HasArtifacts()) return;
+        job.UsesLegacyArtifacts = true;
+        if (HasArtifacts()) return;
         job.ArtifactBrand = "akis";
-        if (!HasArtifacts()) job.ArtifactBrand = "biyom";
+        if (HasArtifacts()) return;
+        job.ArtifactBrand = "biyom";
+        job.UsesLegacyArtifacts = false;
 
-        bool HasArtifacts() => job.UsesMediaTool ? Directory.Exists(YoutubeFolder(job)) :
-            File.Exists(StatePath(job)) || File.Exists(job.PartPath) || Directory.Exists(ChunkFolder(job));
+        bool HasArtifacts() => Directory.Exists(YoutubeFolder(job)) || File.Exists(StatePath(job)) ||
+            File.Exists(StatePath(job) + ".tmp") || File.Exists(job.PartPath) || Directory.Exists(ChunkFolder(job));
     }
 
     internal static bool HasSpace(string folder, long bytes)
@@ -62,6 +119,8 @@ internal static class DownloadStorage
 
     internal static void RemoveParts(DownloadJob job)
     {
+        if (!Directory.Exists(ArtifactFolder(job))) return;
+        if (!job.UsesLegacyArtifacts) EnsureRegularDirectory(ArtifactFolder(job));
         File.Delete(job.PartPath);
         RemoveChunks(job);
         File.Delete(StatePath(job) + ".tmp");
@@ -85,17 +144,32 @@ internal static class DownloadStorage
     {
         try
         {
-            RemoveChunks(job);
-            File.Delete(StatePath(job) + ".tmp");
-            if (listPersisted) File.Delete(StatePath(job));
+            if (listPersisted)
+            {
+                RemoveArtifacts(job);
+            }
+            else if (Directory.Exists(ArtifactFolder(job)))
+            {
+                if (!job.UsesLegacyArtifacts) EnsureRegularDirectory(ArtifactFolder(job));
+                RemoveChunks(job);
+                File.Delete(StatePath(job) + ".tmp");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(job, ex, "cleanup"); }
+    }
+
+    internal static void RemoveArtifacts(DownloadJob job)
+    {
+        RemoveParts(job);
+        RemoveYoutubeParts(job);
     }
 
     internal static void RemoveYoutubeParts(DownloadJob job)
     {
         string folder = YoutubeFolder(job);
-        if (Directory.Exists(folder)) RemoveRegularTree(new DirectoryInfo(folder));
+        if (!Directory.Exists(folder)) return;
+        if (!job.UsesLegacyArtifacts) EnsureRegularDirectory(ArtifactFolder(job));
+        RemoveRegularTree(new DirectoryInfo(folder));
     }
 
     internal static long WorkBytes(string folder)
@@ -129,11 +203,14 @@ internal static class DownloadStorage
     internal static void CleanupOrphans(IEnumerable<DownloadJob> jobs, IEnumerable<string> folders, DateTime utcNow)
     {
         var protectedIds = jobs.Select(job => job.Id).ToHashSet();
-        foreach (string folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        var destinations = folders.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (string folder in destinations.Concat(destinations.Select(path => Path.Combine(path, AlternateWorkName)))
+            .Append(WorkRoot).Append(Path.Combine(Path.GetFullPath(DataFolder), "BrowserImages")).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
                 if (!Directory.Exists(folder)) continue;
+                if (!destinations.Contains(folder, StringComparer.OrdinalIgnoreCase)) EnsureRegularDirectory(folder);
                 foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
                 {
                     var match = ArtifactName.Match(entry.Name);
@@ -158,8 +235,7 @@ internal static class DownloadStorage
         {
             lock (LogGate)
             {
-                string folder = LogDirectory ?? Environment.GetEnvironmentVariable("BIYOM_DATA_HOME") ?? Environment.GetEnvironmentVariable("AKIS_DATA_HOME") ??
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Biyom");
+                string folder = LogDirectory ?? DataFolder;
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, "download-errors.log");
                 if (File.Exists(path) && new FileInfo(path).Length >= 512 * 1024)
@@ -187,8 +263,9 @@ internal static class DownloadStorage
     }
 }
 
-internal sealed class MediaToolFailure(string message, string tool, int exitCode, string? reason) : IOException(message)
+internal sealed class MediaToolFailure(string message, string tool, int exitCode, string? reason, bool audioDtsConflict = false) : IOException(message)
 {
+    internal bool AudioDtsConflict => audioDtsConflict;
     internal string Diagnostic => $"{tool} çıkış kodu {exitCode}. {reason ?? "Ayrıntı sınıflandırılamadı."}";
 
     private static readonly (string Marker, string Reason)[] Reasons =

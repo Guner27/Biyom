@@ -21,23 +21,35 @@ try
         string root = Path.GetDirectoryName(executable)!;
         VideoOption[] video = [];
         int[] audio = [];
-        if (stream)
+        MediaTrackGroup[]? trackGroups = null;
+        if (stream && request.Provider != "yt-dlp")
         {
-            try { video = await StreamManifest.InspectAsync(request.Url, request.Mime, request.SourcePage, timeout.Token, root); }
+            try { (video, trackGroups) = await StreamManifest.InspectTracksAsync(request.Url, request.Mime, request.SourcePage, timeout.Token, root); }
             catch (InvalidDataException) { throw; }
             catch (Exception ex) when (ex is NotSupportedException or System.Net.Http.HttpRequestException or IOException) { }
         }
-        if (video.Length == 0)
+        if (video.Length == 0 && request.Provider != "biyom")
         {
             var options = await YoutubeTools.InspectAsync(root, request.Url, timeout.Token, stream ? request.Mime : "", request.SourcePage);
             video = stream ? options.Video.Where(option => option.VideoId.Length > 0).ToArray() : options.Video;
             if (!stream) audio = options.AudioBitrates;
+            trackGroups = options.TrackGroups;
         }
         bool found = video.Length > 0 || audio.Length > 0;
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
-            Options: video, AudioBitrates: audio);
+            Options: video, AudioBitrates: audio, TrackGroups: trackGroups);
+        while (reply.TrackGroups is { Length: > 0 } groups &&
+            JsonSerializer.SerializeToUtf8Bytes(reply, Protocol.Json).Length > Protocol.MaxMessage)
+        {
+            var largest = groups.MaxBy(group => group.Audio.Length + group.Subtitles.Length)!;
+            var smaller = largest.Subtitles.Length > largest.Audio.Length
+                ? largest with { Subtitles = largest.Subtitles[..^1] }
+                : largest with { Audio = largest.Audio[..^1] };
+            reply = reply with { TrackGroups = groups.Select(group => group == largest ? smaller : group)
+                .Where(group => group.Audio.Length + group.Subtitles.Length > 0).ToArray() };
+        }
     }
-    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.9).");
+    else if (request.Action == "ping") reply = new(true, "Biyom uygulama köprüsü hazır (0.8.14).");
     else
     {
         using var pipe = new NamedPipeClientStream(".", Protocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -50,6 +62,8 @@ try
             await pipe.ConnectAsync(12000, timeout.Token);
         }
         await Protocol.WriteAsync(pipe, request, timeout.Token);
+        if (request.Action == "offer-image")
+            await BrowserImage.RelayAsync(input, pipe, request.ImageLength, timeout.Token);
         if (Protocol.WaitsForDownloadConfirmation(request.Action))
             timeout.CancelAfter(Timeout.InfiniteTimeSpan);
         reply = await Protocol.ReadAsync<BridgeReply>(pipe, timeout.Token);

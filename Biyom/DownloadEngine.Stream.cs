@@ -16,8 +16,10 @@ public sealed partial class DownloadEngine
     {
         job.TransferEngine = "Biyom";
         job.EstimatedTotal = null;
-        if (job.Container is not ("mp4" or "mkv")) throw new ArgumentException("Medya çıktı biçimi geçersiz.");
+        bool standalone = job.SelectedMediaTracks?.IsStandalone(job.Container) == true;
+        if (!standalone && job.Container is not ("mp4" or "mkv")) throw new ArgumentException("Medya çıktı biçimi geçersiz.");
         string ffmpeg = YoutubeTools.Tool(toolsRoot, "ffmpeg");
+        DownloadStorage.PrepareArtifacts(job);
         string work = DownloadStorage.YoutubeFolder(job);
         Directory.CreateDirectory(work);
         DownloadStorage.EnsureRegularDirectory(work);
@@ -25,7 +27,7 @@ public sealed partial class DownloadEngine
         job.Error = "";
         job.Refresh();
         var plan = await StreamManifest.ResolveAsync(job.Url, job.StreamMime, job.StreamKey, job.VideoHeight, job.Container,
-            job.HlsVideoPlaylist, job.HlsAudioPlaylist, FetchManifestAsync, token);
+            job.HlsVideoPlaylist, job.HlsAudioPlaylist, FetchManifestAsync, token, job.SelectedMediaTracks);
 
         // A changed manifest must never be assembled with pieces from an older version.
         var tracks = plan.Tracks.Select((track, index) =>
@@ -33,7 +35,7 @@ public sealed partial class DownloadEngine
             string layout = JsonSerializer.Serialize(track.Pieces);
             string prefix = $"track-{index}-{UrlKey(layout).Replace('/', '_').Replace('+', '-')}";
             var pieces = track.Pieces.Select((piece, n) =>
-                new MediaPiece(n, piece, Path.Combine(work, $"{prefix}-{n:D5}." + (track.Hls && !track.Pieces[0].Initialization ? "ts" : "mp4")))).ToArray();
+                new MediaPiece(n, piece, Path.Combine(work, $"{prefix}-{n:D5}." + PieceExtension(track)), track.SubtitleFormat)).ToArray();
             return new MediaPieces(track, pieces);
         }).ToArray();
         job.MediaPartLanes = tracks.Select(track => new TransferPartLane(track.Track.Label, track.MapParts)).ToArray();
@@ -89,8 +91,13 @@ public sealed partial class DownloadEngine
         long reserve = checked(bytes + tracks.Where(track => !track.Track.Hls).Sum(track => track.Bytes));
         DownloadStorage.RequireSpace(job.Folder, reserve);
         var inputs = new List<string>();
+        double videoStart = 0;
         for (int index = 0; index < tracks.Length; index++)
-            inputs.Add(await PrepareStreamInputAsync(work, tracks[index], index, token));
+        {
+            inputs.Add(await PrepareStreamInputAsync(work, tracks[index], index, videoStart, plan.DurationSeconds, token));
+            if (index == 0 && job.SelectedMediaTracks is not null && (!standalone || tracks[0].Track.Kind == "clock"))
+                videoStart = await MediaMux.StartAsync(toolsRoot, inputs[0], token);
+        }
 
         job.TransferStage = plan.RequiresAudio ? "Ses ve görüntü birleştiriliyor" : "Video biçimi hazırlanıyor";
         bool hasDuration = double.IsFinite(plan.DurationSeconds) && plan.DurationSeconds > 0;
@@ -98,16 +105,82 @@ public sealed partial class DownloadEngine
         job.Refresh();
         var arguments = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-abort_on", "empty_output",
             "-progress", "pipe:1", "-nostats" };
-        foreach (string input in inputs)
-            arguments.AddRange(["-protocol_whitelist", "file", "-i", input]);
-        arguments.AddRange(plan.RequiresAudio ? ["-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0", "-map", "0:a:0?"]);
-        arguments.AddRange(["-c", "copy"]);
+        if (standalone)
+        {
+            bool audioOnly = job.Container == "mka";
+            arguments.AddRange(["-protocol_whitelist", "file", "-i", inputs[^1], "-map", audioOnly ? "0:a:0" : "0:s:0",
+                "-c", audioOnly ? "copy" : "srt", "-abort_on", "empty_output+empty_output_stream"]);
+        }
+        else if (job.SelectedMediaTracks is null)
+        {
+            foreach (string input in inputs) arguments.AddRange(["-protocol_whitelist", "file", "-i", input]);
+            arguments.AddRange(plan.RequiresAudio ? ["-map", "0:v:0", "-map", "1:a:0"] : ["-map", "0:v:0", "-map", "0:a:0?"]);
+            arguments.AddRange(["-c", "copy"]);
+        }
+        else
+        {
+            for (int index = 0; index < inputs.Count; index++)
+            {
+                var track = tracks[index].Track;
+                double offset = track.Kind switch
+                {
+                    "audio" => (await MediaMux.StartAsync(toolsRoot, inputs[index], token)) - videoStart,
+                    "subtitle" when track.SubtitleFormat == "tx3g" => (await MediaMux.StartAsync(toolsRoot, inputs[index], token)) - videoStart,
+                    "subtitle" when !track.Hls && job.StreamMime == StreamManifest.Dash => -videoStart,
+                    _ => 0
+                };
+                if (track.Kind == "audio" && track.Hls)
+                    offset -= Math.Round(offset / ((1L << 33) / 90000d)) * ((1L << 33) / 90000d);
+                if (Math.Abs(offset) > Math.Max(10, plan.DurationSeconds))
+                    throw new InvalidDataException("Ses veya altyazı zaman damgaları görüntüyle eşleşmiyor.");
+                if (offset != 0) arguments.AddRange(["-itsoffset", offset.ToString("0.######", CultureInfo.InvariantCulture)]);
+                arguments.AddRange(["-protocol_whitelist", "file", "-i", inputs[index]]);
+            }
+            arguments.AddRange(["-map", "0:v:0", "-c", "copy", "-abort_on", "empty_output+empty_output_stream"]);
+            if (!plan.RequiresAudio) arguments.AddRange(["-map", "0:a:0?"]);
+            int audio = 0, subtitle = 0;
+            for (int index = 1; index < inputs.Count; index++)
+            {
+                var track = tracks[index].Track;
+                char kind = track.Kind == "audio" ? 'a' : 's';
+                arguments.AddRange(["-map", $"{index}:{kind}:0"]);
+                MediaMux.Tag(arguments, kind, kind == 'a' ? audio++ : subtitle++, track.Language, track.Title);
+            }
+            if (subtitle > 0) arguments.AddRange(["-c:s", job.Container == "mp4" ? "mov_text" : "srt"]);
+        }
         if (job.Container == "mp4") arguments.AddRange(["-movflags", "+faststart"]);
-        arguments.Add(output);
-        await RemuxStreamAsync(ffmpeg, arguments, ReportMuxProgress, token);
+        try { await RemuxStreamAsync(ffmpeg, arguments.Append(output), ReportMuxProgress, token); }
+        catch (MediaToolFailure ex) when (!standalone && ex.AudioDtsConflict && job.StreamMime == StreamManifest.Hls)
+        {
+            // Retry only HLS audio DTS collisions. The normal error and missing-stream checks stay enabled.
+            int[] audioInputs = !plan.RequiresAudio ? [0] : job.SelectedMediaTracks is null ? [1] :
+                Enumerable.Range(1, tracks.Length - 1).Where(index => tracks[index].Track.Kind == "audio").ToArray();
+            for (int index = 0; index < audioInputs.Length; index++)
+            {
+                int input = audioInputs[index];
+                string? codec = await MediaMux.FirstAudioCodecAsync(toolsRoot, inputs[input], token);
+                if (codec is null) throw;
+                string filters = codec == "aac" && !tracks[input].Track.Pieces[0].Initialization ?
+                    "aac_adtstoasc," + RepairAudioDts : RepairAudioDts;
+                arguments.AddRange([$"-bsf:a:{index}", filters]);
+            }
+            File.Delete(output);
+            job.TransferStage = "Ses zaman damgaları düzenleniyor";
+            job.Refresh();
+            await RemuxStreamAsync(ffmpeg, arguments.Append(output), ReportMuxProgress, token);
+            await MediaMux.ValidateAsync(toolsRoot, output, audioInputs.Length,
+                tracks.Count(track => track.Track.Kind == "subtitle"), token);
+        }
         if (!File.Exists(output) || new FileInfo(output).Length == 0)
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
+        if (standalone)
+            await MediaMux.ValidateStandaloneAsync(toolsRoot, output, job.Container == "mka" ? "audio" : "subtitle", token);
+        else if (job.SelectedMediaTracks is not null)
+            await MediaMux.ValidateAsync(toolsRoot, output, plan.RequiresAudio ? tracks.Count(track => track.Track.Kind == "audio") : null,
+                tracks.Count(track => track.Track.Kind == "subtitle"), token);
+        if (plan.AudioEndTolerance is { } tolerance)
+            await MediaMux.ValidateAudioEndsAsync(toolsRoot, output, tolerance, token);
         token.ThrowIfCancellationRequested();
         YoutubeDownload.Publish(job, output, checkpoint);
         return;
@@ -190,8 +263,10 @@ public sealed partial class DownloadEngine
                 if (!piece.Offset.HasValue && response.StatusCode != HttpStatusCode.OK)
                     throw new IOException("Sunucu yayın parçasının tamamını döndürmedi.");
                 var type = headers.ContentType?.MediaType?.ToLowerInvariant();
-                if (type is not null && (type.StartsWith("text/") || type.EndsWith("/json") || type.EndsWith("+json") ||
-                    type.EndsWith("/xml") || type.EndsWith("+xml") || type.Contains("mpegurl") || type == StreamManifest.Dash) ||
+                bool textualSubtitle = entry.SubtitleFormat is "hls-vtt" or "vtt" or "srt" or "ttml";
+                if (type is not null && (type == "text/html" || type == "application/xhtml+xml" || type.EndsWith("/json") ||
+                    type.EndsWith("+json") || type.Contains("mpegurl") || type == StreamManifest.Dash || !textualSubtitle &&
+                    (type.StartsWith("text/") || type.EndsWith("/xml") || type.EndsWith("+xml"))) ||
                     headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
                     throw new IOException("Sunucu yayın parçası yerine beklenmeyen bir içerik döndürdü.");
 
@@ -201,7 +276,12 @@ public sealed partial class DownloadEngine
                 long written = 0;
                 await using (var target = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, useAsync: true))
                 {
-                    await CopyResponseAsync(response, target, expected, token, job, (_, count) => written += count);
+                    await CopyResponseAsync(response, target, expected, token, job, (_, count) =>
+                    {
+                        written += count;
+                        if (textualSubtitle && written > 4 * 1024 * 1024)
+                            throw new InvalidDataException("Altyazı parçası beklenenden büyük.");
+                    });
                     if (written == 0) throw new TemporaryFailure("Yayının bir parçası boş alındı.");
                     target.Flush(true);
                 }
@@ -221,8 +301,25 @@ public sealed partial class DownloadEngine
             HttpRequestException { StatusCode: null };
     }
 
-    private static async Task<string> PrepareStreamInputAsync(string work, MediaPieces track, int index, CancellationToken token)
+    private static string PieceExtension(StreamTrack track) => track.SubtitleFormat switch
     {
+        "hls-vtt" or "vtt" => "vtt", "srt" => "srt", "ttml" => "ttml",
+        _ => track.Hls && !track.Pieces[0].Initialization ? "ts" : "mp4"
+    };
+
+    private static async Task<string> PrepareStreamInputAsync(string work, MediaPieces track, int index, double videoStart, double videoDuration, CancellationToken token)
+    {
+        if (track.Track.SubtitleFormat is "vtt" or "srt") return track.Pieces.Single().Path;
+        if (track.Track.SubtitleFormat is "hls-vtt" or "ttml")
+        {
+            string subtitle = Path.Combine(work, $"local-{index}.vtt");
+            if (track.Track.SubtitleFormat == "ttml")
+                await SubtitleTimeline.WriteTtmlAsync(track.Pieces.Single().Path, subtitle, token);
+            else
+                await SubtitleTimeline.WriteHlsAsync(subtitle,
+                    track.Pieces.Select(piece => (piece.Path, piece.Piece.Seconds, piece.Piece.Initialization)).ToArray(), videoStart, videoDuration, token);
+            return subtitle;
+        }
         if (track.Track.Hls)
         {
             string manifest = Path.Combine(work, $"local-{index}.m3u8");
@@ -252,7 +349,12 @@ public sealed partial class DownloadEngine
         return input;
     }
 
-    private static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, Action<long> onProgress, CancellationToken token)
+    // Keep larger reversals visible to FFmpeg. Move the PTS by the same small amount as the DTS.
+    private const string RepairAudioDts =
+        @"setts=dts=if(isnan(PREV_OUTDTS)\,DTS\,if(between(PREV_OUTDTS-DTS\,0\,0.001/TB)\,PREV_OUTDTS+ceil(0.0001/TB)\,DTS))" +
+        @":pts=PTS+if(isnan(PREV_OUTDTS)\,0\,if(between(PREV_OUTDTS-DTS\,0\,0.001/TB)\,PREV_OUTDTS+ceil(0.0001/TB)-DTS\,0))";
+
+    internal static async Task RemuxStreamAsync(string ffmpeg, IEnumerable<string> arguments, Action<long> onProgress, CancellationToken token)
     {
         var start = new ProcessStartInfo(ffmpeg)
         {
@@ -277,11 +379,13 @@ public sealed partial class DownloadEngine
             string? reason = MediaToolFailure.Classify(diagnostic);
             string message = "Akış seçilen biçime birleştirilemedi.";
             if (reason is not null) message += " " + reason;
-            throw new MediaToolFailure(message + " Yayın parçaları sonraki deneme için saklandı.", "FFmpeg", process.ExitCode, reason);
+            bool audioDtsConflict = diagnostic.Split('\n').Any(line => line.StartsWith("[aost#", StringComparison.Ordinal) &&
+                line.Contains("Non-monotonic DTS", StringComparison.OrdinalIgnoreCase));
+            throw new MediaToolFailure(message + " Yayın parçaları sonraki deneme için saklandı.", "FFmpeg", process.ExitCode, reason, audioDtsConflict);
         }
     }
 
-    private sealed record MediaPiece(int Index, StreamPiece Piece, string Path);
+    private sealed record MediaPiece(int Index, StreamPiece Piece, string Path, string SubtitleFormat);
     private sealed class MediaPieces(StreamTrack track, MediaPiece[] pieces)
     {
         public StreamTrack Track { get; } = track;

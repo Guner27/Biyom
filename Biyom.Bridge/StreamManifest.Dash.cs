@@ -70,9 +70,10 @@ public static partial class StreamManifest
             catch (NotSupportedException) { return false; }
         }
 
-        internal StreamPlan Plan(Choice choice)
+        internal StreamPlan Plan(Choice choice, MediaSelection? selection = null, bool standalone = false)
         {
             var video = ReadTrack(choice.VideoId);
+            if (selection is not null) return SelectedPlan(choice, video, selection, standalone);
             return choice.AudioId.Length == 0
                 ? new([new("Görüntü", video, false)], false, seconds)
                 : new([new("Görüntü", video, false), new("Ses", ReadTrack(choice.AudioId), false)], true, seconds);
@@ -82,10 +83,7 @@ public static partial class StreamManifest
         {
             var (set, rep) = representations.Single(row => Attr(row.Representation, "id") == id);
             XElement[] levels = [period.Parent!, period, set, rep];
-            var uri = address;
-            foreach (var level in levels)
-                if (Element(level, "BaseURL") is { } node && node.Value.Trim() is { Length: > 0 } resolved)
-                    uri = Link(uri, resolved);
+            var uri = MediaAddress(levels);
             var addressing = Addressing(rep);
             if (addressing is null) throw new NotSupportedException("DASH parça adresleri çözülemedi.");
             if (addressing == "SegmentList")
@@ -148,6 +146,87 @@ public static partial class StreamManifest
                 if (result.Count > PieceLimit) throw new NotSupportedException("DASH listesi çok fazla parça içeriyor.");
                 result.Add(new(Link(uri, Expand(media, id, bandwidth, number++, time))));
             }
+        }
+
+        private Uri MediaAddress(IEnumerable<XElement> levels)
+        {
+            var uri = address;
+            foreach (var level in levels)
+                if (Element(level, "BaseURL") is { } node && node.Value.Trim() is { Length: > 0 } resolved)
+                    uri = Link(uri, resolved);
+            return uri;
+        }
+
+        private sealed record DashRendition(MediaTrackOption Option, string Representation, string Format, Uri? File = null);
+
+        internal (MediaTrackGroup? Group, string DefaultAudio) ExtraOptions(Choice choice)
+        {
+            var (sounds, captions) = ExtraRenditions();
+            if (sounds.Length == 0 && captions.Length == 0) return (null, "");
+            return (new("dash", sounds.Select(track => track.Option).ToArray(), captions.Select(track => track.Option).ToArray()),
+                sounds.FirstOrDefault(track => track.Representation == choice.AudioId)?.Option.Id ?? "");
+        }
+
+        private (DashRendition[] Audio, DashRendition[] Subtitles) ExtraRenditions()
+        {
+            var audio = representations.Where(row => Type(row) == "audio" && Supported(row.Representation))
+                .GroupBy(row => row.Set).Take(12).Select(group => group.MaxBy(row => Integer(Attr(row.Representation, "bandwidth"))))
+                .Select(row => Describe(row, "audio", "")).Where(row => row is not null).OfType<DashRendition>().ToArray();
+            var subtitles = representations.GroupBy(row => row.Set).Take(256)
+                .Select(group => group.Select(row =>
+                {
+                    string? mime = Value(row, "mimeType");
+                    string codec = Value(row, "codecs") ?? "";
+                    string format = mime switch
+                    {
+                        "text/vtt" => "vtt",
+                        "application/x-subrip" or "text/srt" => "srt",
+                        "application/ttml+xml" => "ttml",
+                        "application/mp4" when codec.StartsWith("tx3g") => "tx3g",
+                        _ => ""
+                    };
+                    return format == "" ? null : Describe(row, "subtitle", format);
+                }).FirstOrDefault(track => track is not null)).OfType<DashRendition>().Take(24).ToArray();
+            return (audio, subtitles);
+        }
+
+        private DashRendition? Describe((XElement Set, XElement Representation) row, string kind, string format)
+        {
+            var (set, rep) = row;
+            string id = Attr(rep, "id") ?? "";
+            Uri? direct = null;
+            if (format is "vtt" or "srt" or "ttml")
+            {
+                if (Addressing(rep) is not null || Element(rep, "BaseURL") is null && Element(set, "BaseURL") is null)
+                    return null;
+                direct = MediaAddress([period.Parent!, period, set, rep]);
+            }
+            else if (!Supported(rep)) return null;
+            string language = SafeLabel(Value(row, "lang") ?? "");
+            string name = SafeLabel(Element(set, "Label")?.Value ?? (language.Length > 0 ? language : kind == "audio" ? "Ses" : "Altyazı"));
+            var option = new MediaTrackOption(MediaSelection.Key("dash", kind, id, language, direct?.AbsoluteUri), name, language);
+            return new(option, id, format, direct);
+        }
+
+        private StreamPlan SelectedPlan(Choice choice, StreamPiece[] video, MediaSelection selection, bool standalone)
+        {
+            var (sounds, captions) = ExtraRenditions();
+            var audio = Find(selection.Audio, sounds);
+            if (!standalone && audio.Length == 0 && choice.AudioId != "")
+                audio = [sounds.FirstOrDefault(track => track.Representation == choice.AudioId) ??
+                    new(new("", "Ses", choice.Language), choice.AudioId, "")];
+            var selected = new List<StreamTrack> { new("Görüntü", video, false, "video") };
+            selected.AddRange(audio.Select(track => Load(track, "audio")));
+            selected.AddRange(Find(selection.Subtitles, captions).Select(track => Load(track, "subtitle")));
+            return new(selected.ToArray(), audio.Length > 0, seconds);
+
+            StreamTrack Load(DashRendition track, string kind) => new(track.Option.Label,
+                track.File is not null ? [new(track.File)] : ReadTrack(track.Representation), false, kind,
+                track.Option.Language, track.Option.Label, track.Format);
+
+            static DashRendition[] Find(string[] ids, DashRendition[] available) => ids.Select(id =>
+                available.FirstOrDefault(track => track.Option.Id == id) ??
+                    throw new InvalidDataException("Seçilen DASH ses veya altyazı parçası artık kaynakta yok.")).ToArray();
         }
 
         private static StreamPiece RangePiece(Uri uri, string? value)

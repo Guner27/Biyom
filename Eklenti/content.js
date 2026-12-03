@@ -114,17 +114,15 @@
       const page=AkisMedia.youtubePage(location.href);
       const selected=sources(video);
       const key=page ? page+'\n'+selected.url : selected.url;
-      if (item.lastKey!==key) {
+      const changed=item.lastKey!==key;
+      if (changed) {
         item.lastKey=key;
         cards.reset('Kaliteler hazırlanıyor…');
         status.textContent='';
         updatePreview();
       }
       const youtube=page ? [{youtube:true,url:page}] : [];
-      if (page && !AkisMedia.manifest(selected.url,selected.mime)) {
-        cards.setSources(youtube);
-        return;
-      }
+      if (page && changed) cards.setSources(youtube);
       const epoch=item.epoch;
       item.refreshing=true;
       try {
@@ -135,10 +133,13 @@
           else cards.reset(result?.message || 'Medya seçenekleri alınamadı.');
           return;
         }
-        const streams=result.streams||[];
+        const streams=(result.streams||[]).map(source=>!source.hlsMaster && source.url===selected.url && video.videoHeight>0
+          ? {...source,height:video.videoHeight} : source);
         const linked=streams.find(stream=>AkisMedia.matchesPlayer(stream,selected.url));
         if (page) {
-          cards.setSources(linked ? [{...linked,nativeOnly:true},...youtube] : youtube);
+          const native = linked ? [{...linked,nativeOnly:true}] : result.direct && !result.direct.stream &&
+            result.direct.url===selected.url ? [{...result.direct,height:video.videoHeight}] : [];
+          cards.setSources([...native,...youtube]);
           return;
         }
         const files=(result.candidates||[]).map(file=>file.url===video.currentSrc && video.videoHeight>0 ?
@@ -248,8 +249,10 @@
   globalThis.biyomOverlay = {scan};
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if (sender.id!==chrome.runtime.id || message?.type!=='AKIS_PLAYER_SOURCES') return;
-    const items=[...overlays.keys()].filter(video=>video.isConnected && /^https?:\/\//i.test(video.currentSrc))
-      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight}));
+    const items=[...overlays.keys()].filter(video=>video.isConnected && /^(?:https?:\/\/|blob:)/i.test(video.currentSrc))
+      .slice(0,32).map(video=>({url:video.currentSrc,height:video.videoHeight,
+        subtitles:[...video.querySelectorAll('track[src]')].filter(track=>['subtitles','captions'].includes(track.kind))
+          .slice(0,8).map(track=>({url:track.src,label:track.label,language:track.srclang}))}));
     reply({items});
   });
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{

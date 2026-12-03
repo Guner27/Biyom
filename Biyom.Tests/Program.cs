@@ -17,7 +17,12 @@ async Task Verify(string name, Func<Task> test)
 {
     await test(); passed++; Console.WriteLine("PASS " + name);
 }
-DownloadJob Job(string route) => new() { Url = server.Url + route, Folder = root, FileName = "test.bin" };
+DownloadJob Job(string route)
+{
+    var job = new DownloadJob { Url = server.Url + route, Folder = root, FileName = "test.bin" };
+    DownloadStorage.PrepareArtifacts(job);
+    return job;
+}
 void EqualFile(DownloadJob job, byte[] expected)
 {
     using var file = File.OpenRead(job.FinalPath);
@@ -487,6 +492,33 @@ await Verify("Paralel indirme sırasında değişen dosyada eski parçalar birle
     var hits = server.Hits.Where(h => h.Path == "/parallel-changed").ToArray();
     Check(hits.Any(h => h.Range == "bytes=0-0") && hits.Count(h => h.Range == "") == 2 &&
         !Directory.Exists(DownloadStorage.ChunkFolder(j)), "Değişen dosya için temiz geri dönüş yapılmadı.");
+});
+await Verify("Geçici veri çalışma klasöründe tutulur ve silmede hedefe dokunulmaz", async () =>
+{
+    var job = Job("not-a-network-source");
+    job.Url = "blob:";
+    job.FileName = "görsel.png";
+    job.BrowserImageLength = server.Data.Length;
+    string folder = Path.Combine(root, "diagnostics", "Transfers");
+    Check(Path.GetDirectoryName(job.PartPath) == folder && Path.GetDirectoryName(DownloadStorage.StatePath(job)) == folder,
+        "Çalışma dosyaları hedef klasörde.");
+    File.WriteAllBytes(job.PartPath, server.Data);
+    await engine.RunAsync(job, CancellationToken.None);
+    EqualFile(job, server.Data);
+    Check(File.Exists(DownloadStorage.StatePath(job)), "Liste yazılana kadar yayın kaydı saklanmadı.");
+    DownloadStorage.TryCleanupCompleted(job, listPersisted: true);
+    Check(!File.Exists(DownloadStorage.StatePath(job)) && !File.Exists(job.PartPath), "Tamamlanan iş kalıntı bıraktı.");
+    string renamed = Path.Combine(root, $".{job.Id:N}.biyom-state.txt");
+    File.WriteAllText(renamed, "kullanıcı notu");
+    Directory.CreateDirectory(DownloadStorage.ChunkFolder(job));
+    File.WriteAllText(DownloadStorage.ChunkPath(job, 0), "kısmi parça");
+    File.WriteAllText(job.PartPath, "kısmi dosya");
+    string media = DownloadStorage.YoutubeFolder(job);
+    Directory.CreateDirectory(media);
+    File.WriteAllText(Path.Combine(media, "segment.ts"), "kısmi yayın");
+    DownloadStorage.RemoveArtifacts(job);
+    Check(!File.Exists(job.PartPath) && !Directory.Exists(media) && !Directory.Exists(DownloadStorage.ChunkFolder(job)) &&
+        File.Exists(renamed) && File.Exists(job.FinalPath), "Silme sırasında çalışma veya hedef dosyaları yanlış işlendi.");
 });
 await Verify("Temizlik eski sahipsiz parçaları kaldırır, aktif ve başka dosyaları korur", () =>
 {

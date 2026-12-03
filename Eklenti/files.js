@@ -38,20 +38,98 @@ function badge(message, tab) {
 
 function installFileMenus() {
   chrome.contextMenus?.removeAll(() => {
-    for (const [id, item] of Object.entries(fileMenu))
-      chrome.contextMenus.create({id, title:item.title, contexts:[item.image ? 'image' : 'link'],
-        targetUrlPatterns:['http://*/*','https://*/*'], documentUrlPatterns:['http://*/*','https://*/*']});
+    const pages = ['http://*/*','https://*/*'];
+    for (const [id, item] of Object.entries(fileMenu)) {
+      const menu = {id, title:item.title, contexts:[item.image ? 'image' : 'link'], documentUrlPatterns:pages};
+      if (!item.image) menu.targetUrlPatterns = pages;
+      chrome.contextMenus.create(menu);
+    }
   });
 }
 chrome.runtime.onInstalled?.addListener(installFileMenus);
 chrome.runtime.onStartup?.addListener(installFileMenus);
 
+const browserImageMaxBytes = 16 * 1024 * 1024;
+const browserImageChunkBytes = 32 * 1024;
+
+// This function also runs in the clicked frame's isolated world.
+async function readBrowserImage(url, maxBytes, chunkBytes) {
+  const imageType = /^image\/[a-z0-9+._-]{1,122}$/;
+  const response = await fetch(url, {signal:AbortSignal.timeout(15000)});
+  if (!response.ok) return {error:'Tarayıcıdaki görsel okunamadı.'};
+  const blob = await response.blob();
+  if (blob.size > maxBytes) return {error:'Bu görsel 16 MiB aktarım sınırını aşıyor.'};
+  if (blob.size === 0) return {error:'Tarayıcıdaki görsel boş.'};
+  let mime = blob.type.split(';')[0].trim().toLowerCase();
+  if (!imageType.test(mime)) {
+    // Blob producers sometimes omit the media type entirely.
+    const prefix = new Uint8Array(await blob.slice(0, 128).arrayBuffer());
+    const text = new TextDecoder().decode(prefix);
+    const match = (...signature) => signature.every((byte,index) => prefix[index] === byte);
+    if (match(0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a)) mime = 'image/png';
+    else if (match(0xff,0xd8,0xff)) mime = 'image/jpeg';
+    else if (/^GIF8[79]a/.test(text)) mime = 'image/gif';
+    else if (/^RIFF....WEBP/s.test(text)) mime = 'image/webp';
+    else if (/^....ftyp(?:avif|avis)/s.test(text)) mime = 'image/avif';
+    else if (text.startsWith('BM')) mime = 'image/bmp';
+    else if (match(0,0,1,0)) mime = 'image/x-icon';
+    else if (match(0x49,0x49,0x2a,0) || match(0x4d,0x4d,0,0x2a)) mime = 'image/tiff';
+    else if (/^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(text)) mime = 'image/svg+xml';
+    else return {error:'Tarayıcıdaki görselin biçimi belirlenemedi.'};
+  }
+  const chunks = [];
+  for (let offset = 0; offset < blob.size; offset += chunkBytes) {
+    const bytes = new Uint8Array(await blob.slice(offset, offset + chunkBytes).arrayBuffer());
+    chunks.push(btoa(String.fromCharCode(...bytes)));
+  }
+  return {mime,length:blob.size,chunks};
+}
+
+async function offerBrowserImage(info, tab) {
+  const url = info.srcUrl;
+  const scheme = url.startsWith('blob:') ? 'blob:' : 'data:';
+  let image;
+  try {
+    if (scheme === 'blob:') {
+      if (!Number.isInteger(tab?.id) || url.length > 8192) return;
+      const frameId = info.frameId ?? 0;
+      const results = await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[frameId]},
+        func:readBrowserImage,args:[url,browserImageMaxBytes,browserImageChunkBytes]});
+      image = results.find(result => result.frameId === frameId)?.result;
+    } else if (url.length <= browserImageMaxBytes * 3 + 8192) {
+      image = await readBrowserImage(url,browserImageMaxBytes,browserImageChunkBytes);
+    } else {
+      badge('Bu görsel 16 MiB aktarım sınırını aşıyor.', tab);
+      return;
+    }
+  } catch { /* A blob can expire when a page removes it or navigates. */ }
+  if (!image || image.error) {
+    badge(image?.error || 'Tarayıcıdaki görsel okunamadı. Görseli yeniden açıp deneyin.', tab);
+    return;
+  }
+  if (!/^image\/[a-z0-9+._-]{1,122}$/.test(image.mime) || !Number.isInteger(image.length) ||
+      image.length < 1 || image.length > browserImageMaxBytes || !Array.isArray(image.chunks) ||
+      image.chunks.length !== Math.ceil(image.length / browserImageChunkBytes) ||
+      !image.chunks.every((chunk, index) => typeof chunk === 'string' &&
+        chunk.length === Math.ceil(Math.min(browserImageChunkBytes, image.length - index * browserImageChunkBytes) / 3) * 4)) {
+    badge('Tarayıcıdaki görsel eksik aktarıldı.', tab);
+    return;
+  }
+  const response = await native({action:'offer-image',url:scheme,mime:image.mime,imageLength:image.length,
+    requestId:crypto.randomUUID()},image.chunks);
+  badge(response.message, tab);
+}
+
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (!Object.hasOwn(fileMenu, info.menuItemId)) return;
   const command = fileMenu[info.menuItemId];
   if (command.image ? info.mediaType !== 'image' : tab?.incognito) return;
+  const page = httpFileUrl(info.frameUrl) || httpFileUrl(info.pageUrl);
+  if (command.image && page && /^(?:blob|data):/i.test(info.srcUrl || '')) {
+    void offerBrowserImage(info, tab).catch(() => badge('Biyom görsel aktarımı başlatılamadı.', tab));
+    return;
+  }
   const target = httpFileUrl(command.image ? info.srcUrl : info.linkUrl);
-  const page = httpFileUrl(info.frameUrl || info.pageUrl);
   if (!target || !page) return;
   if (command.signedIn && (target.protocol !== 'https:' || target.origin !== page.origin)) {
     badge('Oturumla aktarım aynı HTTPS sitesi için kullanılabilir.', tab);

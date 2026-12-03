@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Biyom.Bridge;
 
-public sealed record YoutubeOptions(VideoOption[] Video, int[] AudioBitrates);
+public sealed record YoutubeOptions(VideoOption[] Video, int[] AudioBitrates, MediaTrackGroup[]? TrackGroups = null);
 
 public static partial class YoutubeTools
 {
@@ -46,8 +46,14 @@ public static partial class YoutubeTools
             .Select(f=>f.TryGetProperty("height",out var height)&&height.TryGetInt32(out var number)?number:0)
             .Where(h=>h>0&&h<=8640).Distinct().OrderByDescending(h=>h).Take(32)
             .Select(h=>new VideoOption(h,h+"p · ses + görüntü")).ToArray();
-        var tracks = DescribeTracks(available, allowSourceQuality);
-        return new(tracks.Length > 0 ? tracks : video, available.Any(f => HasCodec(f, "acodec")) ? [..Mp3Bitrates] : []);
+        var (groups, combinedIds) = DescribeExtraTracks(root, available);
+        var tracks = DescribeTracks(available, allowSourceQuality).Select(option =>
+        {
+            bool separate = !combinedIds.Contains(option.VideoId);
+            var group = groups.FirstOrDefault(group => group.Id == (separate ? "separate" : "combined"));
+            return group is null ? option : option with { TrackGroup = group.Id, DefaultAudio = option.AudioId };
+        }).ToArray();
+        return new(tracks.Length > 0 ? tracks : video, available.Any(f => HasCodec(f, "acodec")) ? [..Mp3Bitrates] : [], groups);
 
         static bool HasCodec(JsonElement format, string key) => format.TryGetProperty(key, out var codec) &&
             codec.ValueKind == JsonValueKind.String && codec.GetString() is { Length: > 0 } name && name != "none";
@@ -63,9 +69,9 @@ public static partial class YoutubeTools
         => ParseOptions(await ReadInfoAsync(root, url, token, manifest: manifest, sourcePage: sourcePage), manifest.Length > 0);
 
     public static async Task<(long? SourceBytes, long? Mp3Bytes)> EstimateSizeAsync(
-        string root, string url, string format, int audioBitrate, CancellationToken token, string manifest = "", string sourcePage = "")
+        string root, string url, string format, int audioBitrate, CancellationToken token, string manifest = "", string sourcePage = "", bool multiAudio = false)
     {
-        using var document = JsonDocument.Parse(await ReadInfoAsync(root, url, token, format, manifest, sourcePage));
+        using var document = JsonDocument.Parse(await ReadInfoAsync(root, url, token, format, manifest, sourcePage, multiAudio));
         var video = document.RootElement;
         long? mp3Bytes = audioBitrate > 0 && video.TryGetProperty("duration", out var duration) &&
             duration.ValueKind == JsonValueKind.Number && duration.TryGetDouble(out double seconds) && seconds > 0 && double.IsFinite(seconds)
@@ -92,10 +98,11 @@ public static partial class YoutubeTools
             return null;
         }
     }
-    private static async Task<string> ReadInfoAsync(string root,string url,CancellationToken token,string? format = null,string manifest = "",string sourcePage = "")
+    private static async Task<string> ReadInfoAsync(string root,string url,CancellationToken token,string? format = null,string manifest = "",string sourcePage = "",bool multiAudio = false)
     {
         if (!IsVideoPage(url) && !IsManifest(url, manifest)) throw new ArgumentException("Geçersiz medya adresi.");
         string[] extractor = ExtractorArgs(manifest, url, sourcePage);
+        if (multiAudio) extractor = [..extractor, "--audio-multistreams"];
         string[] arguments = format is null
             ? [..extractor, "--dump-single-json", "--skip-download", "--", url]
             : [..extractor, "--dump-single-json", "--skip-download", "-f", format, "--", url];

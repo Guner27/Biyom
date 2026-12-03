@@ -424,6 +424,17 @@ public sealed partial class DownloadEngine
         File.Move(temporary, path, overwrite: true);
     }
 
+    private static async Task PublishBrowserImageAsync(DownloadJob job, CancellationToken token, Action? checkpoint)
+    {
+        var saved = LoadTransfer(job);
+        if (saved?.Ready == true && await TryPublishAsync(job, saved, token, checkpoint)) return;
+        if (!File.Exists(job.PartPath)) throw new IOException("Tarayıcı görseli artık kullanılamıyor.");
+        string key = UrlKey(job.Url);
+        long size = job.BrowserImageLength;
+        job.Total = job.Received = size;
+        await VerifyAndPublishAsync(job, new TransferState(key, key, null, size, size), token, checkpoint);
+    }
+
     private static async Task VerifyAndPublishAsync(DownloadJob job, TransferState state,
         CancellationToken token, Action? checkpoint)
     {

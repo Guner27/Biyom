@@ -8,16 +8,19 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Globalization;
+using System.Text.Json;
 
 internal static class NativeStreamSmoke
 {
-    internal static async Task RunAsync(string root)
+    internal static async Task RunAsync(string root, bool youtubeFixture = false)
     {
         string tools = Path.Combine(root, "Uygulama");
         string ffmpeg = YoutubeTools.Tool(tools, "ffmpeg");
         string test = Path.Combine(Path.GetTempPath(), $"biyom-native-stream-test-{Guid.NewGuid():N}");
-        foreach (var folder in new[] { "source", "source/ts", "source/fmp4", "source/dash", "source/dashlist", "downloads" })
+        foreach (var folder in new[] { "source", "source/ts", "source/fmp4", "source/dash", "source/dashlist", "source/selected", "downloads" })
             Directory.CreateDirectory(Path.Combine(test, folder));
+        Environment.SetEnvironmentVariable("BIYOM_DATA_HOME", Path.Combine(test, "data"));
         string source = Path.Combine(test, "source");
         string downloads = Path.Combine(test, "downloads");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
@@ -77,6 +80,9 @@ internal static class NativeStreamSmoke
 
         var tsWithProbe = await InspectJob("ts/child.m3u8", StreamManifest.Hls, "ts-probed.mp4");
         Check(tsWithProbe.VideoHeight == 180, "TS örneğinden çözünürlük bulunamadı.");
+        var measured = await InspectBridgeAsync(new("inspect-stream", server.Base + "ts/child.m3u8", Mime:StreamManifest.Hls, Provider:"biyom"));
+        Check(measured.Options!.Any(option => option.Height == 180 && Math.Abs(option.FrameRate - 25) < 0.1 && option.VideoCodec == "h264"),
+            "HLS örneğinden FPS veya codec bulunamadı.");
         var noSample = await InspectJob("ts/no-sample.m3u8", StreamManifest.Hls, "ts-no-sample.mp4");
         Check(noSample.VideoHeight == 0, "Örneği alınamayan yayın için çözünürlük varsayıldı.");
 
@@ -130,6 +136,282 @@ internal static class NativeStreamSmoke
         await ExpectAsync<InvalidDataException>(() => StreamManifest.InspectAsync(server.Base + "dash/dynamic.mpd", StreamManifest.Dash, "", token));
         Check(server.Count("/ts/key.bin") == 0, "Şifreli yayında anahtar istendi.");
         Console.WriteLine("PASS 404 eksik parça, şifreli HLS ve canlı DASH tamamlanmış dosya üretmedi");
+
+        await VerifySelectedTracksAsync();
+        if (File.Exists(Path.Combine(tools, "Araclar", "yt-dlp.exe")))
+        {
+            var request = new BrowserRequest("inspect-stream", server.Base + "ts/master.m3u8", Mime:StreamManifest.Hls);
+            var native = await InspectBridgeAsync(request with { Provider = "biyom" });
+            var external = await InspectBridgeAsync(request with { Provider = "yt-dlp" });
+            Check(native.Ok && native.Options!.All(option => option.StreamKey.Length > 0 && option.VideoId == ""),
+                "Biyom sorgusu yerel seçimi döndürmedi.");
+            Check(external.Ok && external.Options!.All(option => option.VideoId.Length > 0 && option.StreamKey == ""), external.Message);
+            Console.WriteLine("PASS Aynı HLS kaynağı Biyom ve yt-dlp ile bağımsız çözüldü");
+        }
+
+        async Task VerifySelectedTracksAsync()
+        {
+            await Ffmpeg(["-i", "original.mp4", "-map", "0:v:0", "-c", "copy", "-f", "hls", "-hls_time", "1",
+                "-hls_list_size", "0", "selected/video.m3u8"]);
+            foreach (var (name, tone) in new[] { ("tr", "440"), ("en", "660") })
+                await Ffmpeg(["-f", "lavfi", "-i", $"sine=frequency={tone}:sample_rate=48000", "-t", "5",
+                    "-c:a", "aac", "-f", "hls", "-hls_time", "1", "-hls_list_size", "0", "selected/audio-" + name + ".m3u8"]);
+            var media = await ProbeAsync("selected/video.m3u8", "format=start_time");
+            using (media)
+            {
+                double start = double.Parse(media.RootElement.GetProperty("format").GetProperty("start_time").GetString()!,
+                    CultureInfo.InvariantCulture);
+                Check(start > 1, "HLS senkron testi sıfırdan farklı yayın zamanıyla başlamalı.");
+                long ticks = (long)Math.Round(start * 90000);
+                foreach (string lang in new[] { "tr", "en" })
+                {
+                    string playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-PLAYLIST-TYPE:VOD\n";
+                    for (int index = 0; index < 5; index++)
+                    {
+                        string name = $"{lang}-{index}.vtt";
+                        string entries = index switch
+                        {
+                            0 => $"00:00:00.250 --> 00:00:01.100\n{lang} bir\n\n",
+                            1 => $"00:00:00.250 --> 00:00:01.100\n{lang} bir\n\n00:00:01.250 --> 00:00:01.800\n{lang} iki\n",
+                            _ => ""
+                        };
+                        await WriteFixture(name, $"WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{ticks}\n\n" + entries);
+                        playlist += "#EXTINF:1,\n" + name + "\n";
+                    }
+                    await WriteFixture(lang + ".m3u8", playlist + "#EXT-X-ENDLIST\n");
+                    await WriteFixture("missing-" + lang + ".m3u8",
+                        playlist.Replace(lang + "-1.vtt", lang + "-missing.vtt") + "#EXT-X-ENDLIST\n");
+                }
+            }
+            string master = """
+                #EXTM3U
+                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Türkçe",LANGUAGE="tr",DEFAULT=YES,URI="audio-tr.m3u8"
+                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",LANGUAGE="en",URI="audio-en.m3u8"
+                #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"
+                #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="en.m3u8"
+                #EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS="avc1.64001f,mp4a.40.2",AUDIO="a",SUBTITLES="s"
+                video.m3u8
+                """;
+            await WriteFixture("master.m3u8", master);
+            await Ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-c:a", "aac",
+                "-pes_payload_size", "0", "-f", "mpegts", "selected/audio-duplicate.ts"]);
+            string duplicateFile = Path.Combine(source, "selected", "audio-duplicate.ts");
+            byte[] duplicate = await File.ReadAllBytesAsync(duplicateFile, token);
+            int[] timestamps = Enumerable.Range(0, duplicate.Length / 188).Select(packet => packet * 188)
+                .Where(offset => duplicate[offset] == 0x47 && (duplicate[offset + 1] & 0x40) != 0 && (duplicate[offset + 3] & 0x10) != 0)
+                .Select(offset => offset + 4 + ((duplicate[offset + 3] & 0x20) != 0 ? 1 + duplicate[offset + 4] : 0))
+                .Where(offset => offset + 14 < duplicate.Length && duplicate.AsSpan(offset, 3).SequenceEqual(new byte[] { 0, 0, 1 }) &&
+                    (duplicate[offset + 3] & 0xe0) == 0xc0 && (duplicate[offset + 7] & 0xc0) == 0x80)
+                .Take(2).Select(offset => offset + 9).ToArray();
+            Check(timestamps.Length == 2, "Test için iki AAC zaman damgası bulunamadı.");
+            Array.Copy(duplicate, timestamps[0], duplicate, timestamps[1], 5);
+            await File.WriteAllBytesAsync(duplicateFile, duplicate, token);
+            await WriteFixture("audio-duplicate.m3u8", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\naudio-duplicate.ts\n#EXT-X-ENDLIST\n");
+            await WriteFixture("master-duplicate.m3u8", master.Replace("URI=\"audio-tr.m3u8\"", "URI=\"audio-duplicate.m3u8\""));
+            var corrected = Job("selected/master-duplicate.m3u8", StreamManifest.Hls, "duplicate-audio.mp4");
+            corrected.VideoHeight = 180;
+            corrected.HlsVideoPlaylist = server.Base + "selected/video.m3u8";
+            corrected.HlsAudioPlaylist = server.Base + "selected/audio-duplicate.m3u8";
+            bool retriedDts = false;
+            corrected.PropertyChanged += (_, _) => retriedDts |= corrected.TransferStage == "Ses zaman damgaları düzenleniyor";
+            await engine.RunStreamAsync(corrected, tools, token, () => { });
+            Check(retriedDts && corrected.Status == "Tamamlandı" && File.Exists(corrected.FinalPath), "HLS ses DTS çakışması düzeltilmedi.");
+            using (var repaired = await ProbeAsync(corrected.FinalPath, "stream=index,codec_type,codec_name:packet=stream_index,dts", packets:true))
+            {
+                var aac = repaired.RootElement.GetProperty("streams").EnumerateArray().Single(stream => stream.GetProperty("codec_type").GetString() == "audio");
+                int index = aac.GetProperty("index").GetInt32();
+                var dts = repaired.RootElement.GetProperty("packets").EnumerateArray().Where(packet => packet.GetProperty("stream_index").GetInt32() == index)
+                    .Select(packet => packet.GetProperty("dts").GetInt64()).ToArray();
+                Check(aac.GetProperty("codec_name").GetString() == "aac" && dts.Length >= 90 && dts.Zip(dts.Skip(1)).All(pair => pair.First < pair.Second),
+                    "Düzeltilen sesin paketleri veya zaman sırası geçersiz.");
+            }
+            Console.WriteLine("PASS Aynı DTS taşıyan HLS AAC paketleri yeniden kodlanmadan MP4'e yazıldı");
+            await WriteFixture("missing-master.m3u8", master.Replace("URI=\"en.m3u8\"", "URI=\"missing-en.m3u8\""));
+            var hls = await SelectedJob("master.m3u8", StreamManifest.Hls, "hls-selected.mkv");
+            await engine.RunStreamAsync(hls, tools, token, () => { });
+            await AssertTracksAsync(hls, [0.25, 1.25]);
+            await SeparateAsync("master.m3u8", StreamManifest.Hls);
+            var missingHls = await SelectedJob("missing-master.m3u8", StreamManifest.Hls, "hls-subs-missing.mkv");
+            await ExpectAsync<HttpRequestException>(() => engine.RunStreamAsync(missingHls, tools, token, () => { }));
+            Check(missingHls.Status != "Tamamlandı" && missingHls.Percent < 100 && missingHls.FinalPath.Length == 0 &&
+                !File.Exists(Path.Combine(downloads, missingHls.FileName)), "Eksik HLS altyazısı ile çıktı yayımlandı.");
+            Console.WriteLine("PASS HLS iki ses, iki WebVTT parçası, MPEGTS zaman eşlemesi ve 404 altyazıda yayın engeli");
+            var audioList = await File.ReadAllTextAsync(Path.Combine(source, "selected", "audio-tr.m3u8"), token);
+            await WriteFixture("audio-rounded.m3u8", new System.Text.RegularExpressions.Regex(@"#EXTINF:[0-9.]+,")
+                .Replace(audioList, "#EXTINF:4.500000,", 1));
+            var sparse = await File.ReadAllTextAsync(Path.Combine(source, "selected", "tr.m3u8"), token);
+            sparse = sparse[..sparse.IndexOf("#EXTINF:1,\ntr-2.vtt", StringComparison.Ordinal)] + "#EXT-X-ENDLIST\n";
+            await WriteFixture("tr-sparse.m3u8", sparse);
+            await WriteFixture("offset-master.m3u8", master.Replace("audio-tr.m3u8", "audio-rounded.m3u8").Replace("tr.m3u8\"", "tr-sparse.m3u8\""));
+            await WriteFixture("page.vtt", "WEBVTT\n\n00:00:00.250 --> 00:00:00.800\nPage one\n\n00:00:01.250 --> 00:00:01.900\nPage two\n");
+            foreach (string container in new[] { "mkv", "mp4" })
+            {
+                var job = await SelectedJob("offset-master.m3u8", StreamManifest.Hls, "offset." + container, container);
+                string address = server.Base + "selected/page.vtt";
+                var sidecar = new PageSubtitle("page:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(address))).ToLowerInvariant(),
+                    address, "Page captions", "en");
+                job.SelectedMediaTracks = job.SelectedMediaTracks! with
+                { Subtitles = [job.SelectedMediaTracks!.Subtitles[0], sidecar.Id], External = [sidecar] };
+                Protocol.Validate(new("download-stream", job.Url, Mime:job.StreamMime, Height:job.VideoHeight,
+                    RequestId:Guid.NewGuid().ToString(), Container:container, StreamKey:job.StreamKey, MediaTracks:job.SelectedMediaTracks));
+                await engine.RunStreamAsync(job, tools, token, () => { });
+                if (container == "mkv") await AssertTracksAsync(job, [0.25, 1.25]);
+                using var probe = await ProbeAsync(job.FinalPath, "stream=codec_type,codec_name");
+                var captions = probe.RootElement.GetProperty("streams").EnumerateArray()
+                    .Where(stream => stream.GetProperty("codec_type").GetString() == "subtitle").ToArray();
+                Check(captions.Length == 2 && captions.All(item => item.GetProperty("codec_name").GetString() ==
+                    (container == "mkv" ? "subrip" : "mov_text")), "İstenen biçimde altyazılar bulunamadı.");
+            }
+            Console.WriteLine("PASS HLS farklı liste süreleri, kısa WebVTT listesi ve oynatıcı altyazısı MKV ve MP4 olarak doğrulandı");
+
+            await Ffmpeg(["-i", "original.mp4", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000",
+                "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-t", "5", "-c:v", "copy", "-c:a", "aac",
+                "-metadata:s:a:0", "language=tr", "-metadata:s:a:1", "language=en",
+                "-f", "dash", "-seg_duration", "1", "-adaptation_sets", "id=0,streams=0 id=1,streams=1 id=2,streams=2",
+                "selected/base.mpd"]);
+            string manifest = await File.ReadAllTextAsync(Path.Combine(source, "selected/base.mpd"), token);
+            string subtitles = """
+                <AdaptationSet id="3" mimeType="text/vtt" lang="tr"><Label>Türkçe</Label><Representation id="tur-sub" bandwidth="1000"><BaseURL>dash-tr.vtt</BaseURL></Representation></AdaptationSet>
+                <AdaptationSet id="4" mimeType="application/ttml+xml" lang="en"><Label>English</Label><Representation id="eng-sub" bandwidth="1000"><BaseURL>dash-en.ttml</BaseURL></Representation></AdaptationSet>
+                """;
+            await WriteFixture("tracks.mpd", manifest.Replace("</Period>", subtitles + "</Period>"));
+            await WriteFixture("dash-tr.vtt", "WEBVTT\n\n00:00:00.250 --> 00:00:00.800\nbir\n\n00:00:01.250 --> 00:00:01.900\niki\n");
+            await WriteFixture("dash-en.ttml", """
+                <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+                <p begin="250ms" end="800ms">one</p><p begin="1.250s" end="1.900s">two</p>
+                </div></body></tt>
+                """);
+            var dash = await SelectedJob("tracks.mpd", StreamManifest.Dash, "dash-selected.mkv");
+            await engine.RunStreamAsync(dash, tools, token, () => { });
+            await AssertTracksAsync(dash, [0.25, 1.25]);
+            await SeparateAsync("tracks.mpd", StreamManifest.Dash);
+            await WriteFixture("tracks-missing.mpd", manifest.Replace("</Period>",
+                subtitles.Replace("dash-en.ttml", "dash-missing.ttml") + "</Period>"));
+            var missingDash = await SelectedJob("tracks-missing.mpd", StreamManifest.Dash, "dash-subs-missing.mkv");
+            await ExpectAsync<HttpRequestException>(() => engine.RunStreamAsync(missingDash, tools, token, () => { }));
+            Check(missingDash.Status != "Tamamlandı" && missingDash.Percent < 100 && missingDash.FinalPath == "" &&
+                !File.Exists(Path.Combine(downloads, missingDash.FileName)), "Eksik DASH altyazısı ile çıktı yayımlandı.");
+            Console.WriteLine("PASS DASH iki ses, WebVTT ve TTML altyazılarının MKV zaman damgaları ve 404 altyazıda yayın engeli");
+
+            if (youtubeFixture)
+            {
+                string fakeTools = Path.Combine(root, "TestAraclar");
+                string asset = Path.Combine(source, "selected", "youtube-av.mkv");
+                await Ffmpeg(["-i", dash.FinalPath, "-map", "0:v", "-map", "0:a", "-c", "copy", asset]);
+                Environment.SetEnvironmentVariable("BIYOM_YOUTUBE_TEST_MEDIA", asset);
+                var youtube = YoutubeJob("BiyomSubs01");
+                var catalog = await YoutubeTools.InspectAsync(fakeTools, youtube.Url, token);
+                var group = catalog.TrackGroups!.Single(group => group.Id == "separate");
+                Check(group.Subtitles.Select(track => track.Automatic).SequenceEqual([false, true]) &&
+                    group.Subtitles.All(track => track.Language == "tr"), "YouTube otomatik altyazı etiketi kayboldu.");
+                await YoutubeDownload.RunAsync(youtube, fakeTools, token, () => { });
+                await AssertTracksAsync(youtube, [0.25, 1.25]);
+                using var report = await ProbeAsync(youtube.FinalPath, "stream=codec_type:stream_tags=title");
+                Check(report.RootElement.GetProperty("streams").EnumerateArray()
+                    .Count(stream => stream.TryGetProperty("tags", out var tags) &&
+                        tags.TryGetProperty("title", out var title) && title.GetString()!.Contains("Otomatik")) == 1,
+                    "Otomatik altyazı dosya içinde etiketlenmedi.");
+                var missing = YoutubeJob("BiyomSubs02");
+                await ExpectAsync<InvalidDataException>(() => YoutubeDownload.RunAsync(missing, fakeTools, token, () => { }));
+                Check(missing.FinalPath == "" && missing.Status != "Tamamlandı" && !File.Exists(Path.Combine(downloads, missing.FileName)),
+                    "Eksik otomatik altyazıyla YouTube dosyası yayımlandı.");
+                Console.WriteLine("PASS YouTube iki ses, aynı dilde normal/otomatik altyazı, MKV zaman damgaları ve eksik altyazı kontrolü");
+            }
+
+            async Task SeparateAsync(string playlist, string mime)
+            {
+                var sound = await SelectedJob(playlist, mime, "sound.mka");
+                int before = server.Count("/selected/video0.ts");
+                sound.Container = "mka";
+                sound.SelectedMediaTracks = new([sound.SelectedMediaTracks!.Audio[1]], []);
+                await VerifySeparateAsync(sound, "audio");
+                if (mime == StreamManifest.Hls)
+                    Check(server.Count("/selected/video0.ts") == before, "Ayrı ses indirilirken video parçası istendi.");
+                var caption = await SelectedJob(playlist, mime, "caption.srt");
+                caption.Container = "srt";
+                caption.SelectedMediaTracks = new([], [caption.SelectedMediaTracks!.Subtitles[0]]);
+                await VerifySeparateAsync(caption, "subtitle");
+                var text = await File.ReadAllTextAsync(caption.FinalPath, token);
+                Check(text.Contains("00:00:00,250") && text.Contains("00:00:01,250"), "Ayrı altyazı zaman çizgisi kaydı.");
+                Console.WriteLine("PASS Ayrı MKA ses ve senkronlu SRT altyazı: " + mime);
+            }
+
+            async Task VerifySeparateAsync(DownloadJob job, string kind)
+            {
+                Protocol.Validate(new("download-stream", job.Url, Mime:job.StreamMime, Height:job.VideoHeight, Container:job.Container,
+                    RequestId:Guid.NewGuid().ToString(), StreamKey:job.StreamKey, MediaTracks:job.SelectedMediaTracks));
+                await engine.RunStreamAsync(job, tools, token, () => { });
+                using var report = await ProbeAsync(job.FinalPath, "stream=codec_type");
+                Check(job.Status == "Tamamlandı" && report.RootElement.GetProperty("streams").EnumerateArray().Single()
+                    .GetProperty("codec_type").GetString() == kind, "Ayrı dosyada beklenen parça yok.");
+            }
+
+            DownloadJob YoutubeJob(string id) => new()
+            {
+                Youtube = true, Url = "https://www.youtube.com/watch?v=" + id, Folder = downloads,
+                FileName = id + ".mkv", Container = "mkv", VideoHeight = 180, VideoId = "video", AudioId = "audio-tr",
+                SelectedMediaTracks = new(["audio-tr", "audio-en"], ["manual:tr", "auto:tr"])
+            };
+
+            Task WriteFixture(string name, string content) =>
+                File.WriteAllTextAsync(Path.Combine(source, "selected", name), content, token);
+
+            async Task<DownloadJob> SelectedJob(string name, string mime, string output, string container = "mkv")
+            {
+                var job = Job("selected/" + name, mime, output);
+                job.Container = container;
+                var reply = await InspectBridgeAsync(new("inspect-stream", job.Url, Mime:mime));
+                Check(reply.Ok, reply.Message);
+                var option = reply.Options!.First(option => option.Container == container && option.TrackGroup.Length > 0);
+                var group = reply.TrackGroups!.Single(group => group.Id == option.TrackGroup);
+                Check(group.Audio.Length == 2 && group.Subtitles.Length == 2, "Ses veya altyazı listesi eksik.");
+                job.VideoHeight = option.Height;
+                job.StreamKey = option.StreamKey;
+                job.SelectedMediaTracks = new(group.Audio.Select(track => track.Id).ToArray(), group.Subtitles.Select(track => track.Id).ToArray());
+                Protocol.Validate(new("download-stream", job.Url, Mime:mime, Height:job.VideoHeight,
+                    RequestId:Guid.NewGuid().ToString(), Container:container, StreamKey:job.StreamKey, MediaTracks:job.SelectedMediaTracks));
+                return job;
+            }
+        }
+
+        async Task AssertTracksAsync(DownloadJob job, double[] times)
+        {
+            await VerifyOutputAsync(job);
+            using var probe = await ProbeAsync(job.FinalPath,
+                "stream=index,codec_type:stream_tags=language,title:packet=stream_index,pts_time", packets: true);
+            var streams = probe.RootElement.GetProperty("streams").EnumerateArray().ToArray();
+            string Language(JsonElement stream) => stream.GetProperty("tags").GetProperty("language").GetString()!;
+            Check(streams.Where(stream => stream.GetProperty("codec_type").GetString() == "audio")
+                .Select(Language).Order().SequenceEqual(new[] { "eng", "tur" }), "Ses dil etiketleri eksik.");
+            var captions = streams.Where(stream => stream.GetProperty("codec_type").GetString() == "subtitle").ToArray();
+            Check(captions.Length == 2, "Altyazı parçaları dosyaya gömülmedi.");
+            var packets = probe.RootElement.GetProperty("packets").EnumerateArray().ToArray();
+            int video = streams.Single(stream => stream.GetProperty("codec_type").GetString() == "video").GetProperty("index").GetInt32();
+            double videoStart = packets.Where(packet => packet.GetProperty("stream_index").GetInt32() == video)
+                .Min(packet => double.Parse(packet.GetProperty("pts_time").GetString()!, CultureInfo.InvariantCulture));
+            foreach (var caption in captions)
+            {
+                int index = caption.GetProperty("index").GetInt32();
+                double[] actual = packets.Where(packet => packet.GetProperty("stream_index").GetInt32() == index)
+                    .Select(packet => double.Parse(packet.GetProperty("pts_time").GetString()!, CultureInfo.InvariantCulture) - videoStart).ToArray();
+                Check(actual.Length == times.Length && actual.Zip(times).All(pair => Math.Abs(pair.First - pair.Second) <= .025),
+                    $"{Language(caption)} altyazı zamanları: {string.Join(", ", actual)}.");
+            }
+        }
+
+        async Task<JsonDocument> ProbeAsync(string file, string entries, bool packets = false)
+        {
+            var start = new ProcessStartInfo(YoutubeTools.Tool(tools, "ffprobe")) { WorkingDirectory = source,
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (string argument in (string[])["-v", "error", "-show_entries", entries, ..(packets ? new[] { "-show_packets" } : []),
+                "-of", "json", file]) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start)!;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync(token);
+            Check(process.ExitCode == 0, await stderr);
+            return JsonDocument.Parse(await stdout);
+        }
 
         DownloadJob Job(string name, string mime, string output) =>
             new() { Url = server.Base + name, StreamMime = mime, FileName = output, Folder = downloads, Container = "mp4" };

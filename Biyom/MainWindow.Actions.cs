@@ -10,14 +10,15 @@ public partial class MainWindow
 {
     private DownloadJob? SingleSelection => Downloads.SelectedItems.Count == 1 ? Selected : null;
     private bool Idle(DownloadJob job) => !active.ContainsKey(job.Id) && !renewing.Contains(job.Id);
-    private bool CanResume(DownloadJob job) => Idle(job) && job.Status is "Duraklatıldı" or "Bekletiliyor" or "Hata" or "İptal edildi";
+    private bool CanResume(DownloadJob job) => Idle(job) && (job.Status is "Duraklatıldı" or "Bekletiliyor" or "Hata" ||
+        !job.IsBrowserImage && job.Status == "İptal edildi");
     private bool CanPause(DownloadJob job) => !renewing.Contains(job.Id) &&
         job.Status is "Kuyrukta" or "İndiriliyor" or "Bağlanıyor" or "Yeniden denenecek";
     private bool CanCancel(DownloadJob job) => !renewing.Contains(job.Id) &&
         job.Status is not ("Tamamlandı" or "İptal edildi" or "İptal ediliyor" or "Duraklatılıyor");
     private static bool HasSavedFile(DownloadJob job) => job.Status == "Tamamlandı" && File.Exists(job.FinalPath);
     private bool CanRename(DownloadJob job) => Idle(job) && (job.Status != "Tamamlandı" || HasSavedFile(job));
-    private bool CanRedownload(DownloadJob job) => Idle(job) && job.Status is "Tamamlandı" or "İptal edildi" or "Hata";
+    private bool CanRedownload(DownloadJob job) => !job.IsBrowserImage && Idle(job) && job.Status is "Tamamlandı" or "İptal edildi" or "Hata";
     private bool CanMoveToQueue(DownloadJob job) => Idle(job) && job.Status != "Tamamlandı";
 
     private void RefreshSelectionActions()
@@ -26,7 +27,7 @@ public partial class MainWindow
         var single = SingleSelection;
         bool hasFile = single is not null && HasSavedFile(single);
         bool canRenew = CanRenew(single);
-        bool canUseNetwork = single is { UsesMediaTool: false, Status: not "Tamamlandı" };
+        bool canUseNetwork = single is { UsesMediaTool: false, IsBrowserImage: false, Status: not "Tamamlandı" };
         bool hasSource = single is not null && Protocol.TryFileUri(single.SourcePage, out _);
         bool canQueue = selection.Any(CanMoveToQueue);
         ResumeAction.IsEnabled = MenuResume.IsEnabled = selection.Any(CanResume);
@@ -78,6 +79,16 @@ public partial class MainWindow
         {
             if (job.Status == "Tamamlandı")
             {
+                try
+                {
+                    DownloadStorage.RemoveArtifacts(job);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    DownloadStorage.Log(job, ex, "discard");
+                    MessageBox.Show(this, T("Geçici indirme dosyaları silinemedi."), "Biyom");
+                    continue;
+                }
                 if (dialog.IncludeFiles && diskTargets.TryGetValue(job, out var path))
                 {
                     try
@@ -175,6 +186,7 @@ public partial class MainWindow
             GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession,
             Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,
+            SelectedMediaTracks = original.SelectedMediaTracks,
             StreamKey = original.StreamKey, HlsVideoPlaylist = original.HlsVideoPlaylist, HlsAudioPlaylist = original.HlsAudioPlaylist,
             SpeedLimitKiB = original.SpeedLimitKiB, ConnectionLimit = original.ConnectionLimit,
             Status = needsNewSession ? "Bekletiliyor" : "Kuyrukta"

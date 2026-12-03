@@ -13,7 +13,7 @@ string root = Path.GetFullPath(args.First());
 if (args.Contains("--window-focus")) { WindowFocusSmoke.Run(root); return; }
 if (args.Contains("--stream-fixtures"))
 {
-    await NativeStreamSmoke.RunAsync(root);
+    await NativeStreamSmoke.RunAsync(root, args.Contains("--selected-youtube"));
     return;
 }
 string host = Path.Combine(root, "Uygulama", "Kopru", "Biyom.NativeHost.exe");
@@ -33,7 +33,7 @@ await Verify("İngilizce çeviri ana uygulama paketine gömülür", () =>
         "İngilizce güncelleme metni eksik.");
     return Task.CompletedTask;
 });
-async Task<BridgeReply> Native(BrowserRequest? request = null, string? origin = null, byte[]? raw = null, int waitSeconds = 22)
+async Task<BridgeReply> Native(BrowserRequest? request = null, string? origin = null, byte[]? raw = null, int waitSeconds = 22, byte[]? image = null)
 {
     var start = new ProcessStartInfo(host) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
     start.ArgumentList.Add(origin ?? ExtensionIdentity.Origin);
@@ -42,6 +42,11 @@ async Task<BridgeReply> Native(BrowserRequest? request = null, string? origin = 
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(waitSeconds));
     if (raw != null) await process.StandardInput.BaseStream.WriteAsync(raw, timeout.Token);
     else await Protocol.WriteAsync(process.StandardInput.BaseStream, request ?? new("ping"), timeout.Token);
+    if (image is not null)
+    {
+        foreach (var chunk in image.Chunk(BrowserImage.ChunkBytes))
+            await Protocol.WriteAsync(process.StandardInput.BaseStream, new BrowserImageChunk(chunk), timeout.Token);
+    }
     process.StandardInput.Close();
     var reply = await Protocol.ReadAsync<BridgeReply>(process.StandardOutput.BaseStream, timeout.Token);
     await process.WaitForExitAsync(timeout.Token);
@@ -344,6 +349,37 @@ try
             }
             Check(rejected && !File.Exists(Path.Combine(downloads, "Video", "disk-on-kontrol.mkv")),
                 "Yetersiz disk alanına rağmen medya çıktısı oluşturuldu.");
+        });
+    }
+    if (args.Contains("--browser-image"))
+    {
+        await Verify("Parçalı blob ve data aktarımı özgün SVG baytlarını ve çalışma klasörünü korur", async () =>
+        {
+            var image = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><!--" + new string('p', 80000) + "--></svg>");
+            var offer = new BrowserRequest("offer-image", "blob:", Mime: "image/svg+xml",
+                RequestId: Guid.NewGuid().ToString(), ImageLength: image.Length);
+            Check(!(await Native(offer with { Mime = "text/html" })).Ok, "Görsel olmayan MIME kabul edildi.");
+            Check(!(await Native(offer with { ImageLength = BrowserImage.MaxBytes + 1 })).Ok, "Boyut sınırı atlandı.");
+            Check(!(await Native(offer, image: new byte[80])).Ok, "Eksik görsel kabul edildi.");
+            var pending = Native(offer, image: image);
+            var name = (ValuePattern)(await FindControl("NameBox")).GetCurrentPattern(ValuePattern.Pattern);
+            Check(name.Current.Value == "görsel.svg" && !pending.IsCompleted, "Görsel biçimi veya onay akışı yanlış.");
+            await ClickControl("ConfirmDownload");
+            var reply = await pending;
+            Check(reply.Ok, reply.Message);
+            string expected = Path.Combine(downloads, "Görüntü", "görsel.svg");
+            string receipt = Path.Combine(state, "Transfers", $".{Guid.Parse(reply.JobId!):N}.biyom-state");
+            for (int attempt = 0; attempt < 100 && (!File.Exists(expected) || File.Exists(receipt)); attempt++)
+                await Task.Delay(50);
+            Check(File.Exists(expected) && File.ReadAllBytes(expected).SequenceEqual(image), "SVG içeriği değişti.");
+            Check(!File.Exists(receipt) && !Directory.EnumerateFiles(Path.GetDirectoryName(expected)!, ".*.biyom-*").Any(),
+                "İndirme tamamlandıktan sonra çalışma verisi kaldı.");
+            CloseTransferWindows(desktop.Id);
+
+            pending = Native(offer with { Url = "data:", RequestId = Guid.NewGuid().ToString() }, image: image);
+            await ClickControl("CancelDownload");
+            Check(!(await pending).Ok && !Directory.EnumerateFiles(Path.Combine(state, "BrowserImages")).Any(),
+                "İptal edilen tarayıcı aktarımı diskte kaldı.");
         });
     }
     if (args.Contains("--image-offer"))

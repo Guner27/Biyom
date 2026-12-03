@@ -18,6 +18,7 @@ public partial class AddWindow : Window
     private readonly string requiredExtension;
     private readonly string formatDescription;
     private readonly bool image;
+    private readonly bool browserImage;
     private readonly string sourcePage;
     private CancellationTokenSource? lookup;
     private bool ready, settingFields, nameEdited, categoryEdited, folderEdited, confirmed;
@@ -41,7 +42,7 @@ public partial class AddWindow : Window
 
     internal AddWindow(DownloadEngine engine, DownloadPreferences preferences, string defaultFolder, string queue,
         string address = "", string name = "", string cookie = "", bool replacement = false, string requiredExtension = "",
-        string formatDescription = "", bool image = false, string sourcePage = "")
+        string formatDescription = "", bool image = false, string sourcePage = "", long browserImageBytes = 0)
     {
         this.engine = engine;
         this.preferences = preferences;
@@ -51,6 +52,7 @@ public partial class AddWindow : Window
         this.requiredExtension = requiredExtension;
         this.formatDescription = formatDescription;
         this.image = image;
+        browserImage = browserImageBytes > 0;
         this.sourcePage = sourcePage;
         QueueName = preferences.Queues.Any(item => item.Name == queue) ? queue : DownloadPreferences.DefaultQueue;
         InitializeComponent();
@@ -70,11 +72,13 @@ public partial class AddWindow : Window
         }
         UrlBox.Text = address;
         UrlBox.IsReadOnly = !replacement && address.Length > 0;
-        SourceUrl.Text = address;
+        SourceUrl.Text = browserImage ? $"{T("Tarayıcı görseli")} · {address}" : address;
+        if (browserImage) CopyUrlButton.Visibility = Visibility.Collapsed;
         SourceRow.Visibility = UrlBox.IsReadOnly ? Visibility.Visible : Visibility.Collapsed;
         EditableUrlRow.Visibility = UrlBox.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
         SessionHint.Visibility = cookie.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         SetName(string.IsNullOrWhiteSpace(name) ? NameFromUrl(address) : DownloadEngine.SafeName(name));
+        if (browserImage) Hint.Text = DownloadJob.Format(browserImageBytes);
         ready = true;
         Loaded += (_, _) =>
         {
@@ -210,7 +214,7 @@ public partial class AddWindow : Window
     private void Later_Click(object sender, RoutedEventArgs e) => Accept(start: false);
     private void Accept(bool start)
     {
-        if (!Protocol.TryFileUri(Address, out _))
+        if (!browserImage && !Protocol.TryFileUri(Address, out _))
         {
             MessageBox.Show(this, T("Geçerli bir HTTP veya HTTPS bağlantısı girin."), T("Bağlantı gerekli"));
             return;
