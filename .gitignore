@@ -12,3 +12,6 @@ work/
 *.crx
 release/windows/*.exe
 release/windows/*.zip
+
+*.log
+*.log.*

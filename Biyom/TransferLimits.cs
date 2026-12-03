@@ -1,13 +1,15 @@
 ﻿using System.Diagnostics;
+using System.Net;
 
 namespace Biyom;
 
 internal sealed record SiteLimit(string Host, int Connections, int SpeedKiB);
-internal sealed record NetworkSettings(int Connections = 8, int SpeedKiB = 0,
-    int DefaultSiteConnections = 4, int DefaultFileConnections = 4, SiteLimit[]? Sites = null)
+internal sealed record NetworkSettings(int Connections = 16, int SpeedKiB = 0,
+    int DefaultSiteConnections = 16, int DefaultFileConnections = 16, SiteLimit[]? Sites = null)
 {
     internal const int MaxSpeed = 1_048_576;
-    internal const int MaxConnections = 32;
+    internal const int MaxConnections = 64;
+    internal static IReadOnlyList<int> FileConnectionChoices { get; } = [1, 2, 4, 8, 16, 32, 64];
     internal NetworkSettings Normalize() => new(
         Math.Clamp(Connections, 1, MaxConnections), Math.Clamp(SpeedKiB, 0, MaxSpeed),
         Math.Clamp(DefaultSiteConnections, 1, MaxConnections), Math.Clamp(DefaultFileConnections, 1, MaxConnections),
@@ -32,10 +34,14 @@ internal sealed record NetworkSettings(int Connections = 8, int SpeedKiB = 0,
     }
 }
 
-internal sealed class TransferLimits
+internal sealed class TransferLimits(TimeProvider? clock = null)
 {
+    private static readonly TimeSpan DefaultOverloadWait = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxCooldownWait = TimeSpan.FromMinutes(1);
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object gate = new();
     private readonly Dictionary<string, int> activeSites = new();
+    private readonly Dictionary<string, HostPressure> sitePressure = new();
     private readonly Dictionary<Guid, int> activeFiles = new();
     private readonly Dictionary<string, RateBucket> siteRates = new();
     private readonly Dictionary<Guid, RateBucket> fileRates = new();
@@ -65,40 +71,108 @@ internal sealed class TransferLimits
         lock (gate) Signal();
     }
 
-    internal int WorkerCapacity(DownloadJob job, string host)
+    internal int WorkerCapacity(DownloadJob job, string host, bool includeLearnedLimit = true)
     {
         lock (gate)
         {
             int capacity = Math.Min(settings.Connections, FileConnections(job));
-            return Math.Min(capacity, settings.Site(host)?.Connections ?? settings.DefaultSiteConnections);
+            return Math.Min(capacity, includeLearnedLimit ? SiteCapacity(host) : ConfiguredSiteCapacity(host));
         }
     }
 
     private int FileConnections(DownloadJob job) =>
         job.ConnectionLimit > 0 ? Math.Clamp(job.ConnectionLimit, 1, NetworkSettings.MaxConnections) : settings.DefaultFileConnections;
 
-    internal async Task<IDisposable> AcquireAsync(string host, DownloadJob? job, CancellationToken token)
+    private int ConfiguredSiteCapacity(string host) => settings.Site(host)?.Connections ?? settings.DefaultSiteConnections;
+
+    private int SiteCapacity(string host) => Math.Min(ConfiguredSiteCapacity(host),
+        sitePressure.GetValueOrDefault(host)?.Limit ?? NetworkSettings.MaxConnections);
+
+    internal async Task<Lease> AcquireAsync(string host, DownloadJob? job, CancellationToken token)
     {
         while (true)
         {
             Task wait;
+            TimeSpan cooldown;
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
                 int siteCount = activeSites.GetValueOrDefault(host);
-                int siteLimit = settings.Site(host)?.Connections ?? settings.DefaultSiteConnections;
+                var pressure = sitePressure.GetValueOrDefault(host);
+                long now = time.GetTimestamp();
+                cooldown = pressure?.TimeRemaining(time, now) ?? TimeSpan.Zero;
                 int fileCount = job is null ? 0 : activeFiles.GetValueOrDefault(job.Id);
-                if (active < settings.Connections && siteCount < siteLimit &&
+                if (cooldown <= TimeSpan.Zero && active < settings.Connections && siteCount < SiteCapacity(host) &&
                     (job is null || fileCount < FileConnections(job)))
                 {
                     active++;
                     activeSites[host] = siteCount + 1;
                     if (job is not null) activeFiles[job.Id] = fileCount + 1;
-                    return new Lease(this, host, job?.Id);
+                    return new Lease(this, host, job?.Id, pressure?.Generation ?? 0, now, siteCount + 1);
                 }
                 wait = changed.Task;
             }
-            await wait.WaitAsync(token);
+            if (cooldown <= TimeSpan.Zero)
+            {
+                await wait.WaitAsync(token);
+                continue;
+            }
+
+            var waitTime = cooldown < MaxCooldownWait ? cooldown : MaxCooldownWait;
+            try { await wait.WaitAsync(waitTime, time, token); }
+            catch (TimeoutException) { }
+        }
+    }
+
+    internal void ObserveResponse(Lease lease, HttpStatusCode status, TimeSpan? retryAfter)
+    {
+        lock (gate)
+        {
+            string host = lease.Host;
+            long now = time.GetTimestamp();
+            if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+            {
+                if (!sitePressure.TryGetValue(host, out var pressure))
+                    sitePressure[host] = pressure = new();
+
+                var wait = retryAfter ?? DefaultOverloadWait;
+                if (wait > pressure.TimeRemaining(time, now))
+                {
+                    pressure.WaitFrom = now;
+                    pressure.Wait = wait;
+                }
+                pressure.LastOverload = now;
+
+                // Responses from a batch already in flight can extend its delay, but can
+                // only lower the connection limit once.
+                if (lease.Generation == pressure.Generation)
+                {
+                    int observed = Math.Max(lease.SiteConcurrency, activeSites.GetValueOrDefault(host));
+                    pressure.PeakOnOverload = Math.Max(pressure.PeakOnOverload, observed);
+                    if (++pressure.ConsecutiveOverloads >= 2)
+                    {
+                        pressure.Limit = Math.Max(1, Math.Min(SiteCapacity(host), pressure.PeakOnOverload) / 2);
+                        pressure.NextGeneration();
+                    }
+                }
+                Signal();
+                return;
+            }
+
+            if ((int)status is < 200 or >= 300 || !sitePressure.TryGetValue(host, out var recovering) ||
+                lease.Generation != recovering.Generation || lease.AdmittedAt <= recovering.LastOverload ||
+                recovering.TimeRemaining(time, now) > TimeSpan.Zero) return;
+
+            recovering.ConsecutiveOverloads = 0;
+            recovering.PeakOnOverload = 0;
+            // A successful request admitted at the current limit opens one additional slot.
+            // Responses admitted at an earlier step cannot advance the new limit.
+            if (recovering.Limit is int learned && learned < ConfiguredSiteCapacity(host) &&
+                lease.SiteConcurrency >= learned)
+            {
+                recovering.Limit = learned + 1;
+                Signal();
+            }
         }
     }
 
@@ -167,10 +241,36 @@ internal sealed class TransferLimits
         previous.TrySetResult();
     }
 
-    private sealed class Lease(TransferLimits owner, string host, Guid? job) : IDisposable
+    internal sealed class Lease(TransferLimits owner, string host, Guid? job, long generation, long admittedAt,
+        int siteConcurrency) : IDisposable
     {
         private int disposed;
-        public void Dispose() { if (Interlocked.Exchange(ref disposed, 1) == 0) owner.Release(host, job); }
+        internal string Host { get; } = host;
+        internal long Generation { get; } = generation;
+        internal long AdmittedAt { get; } = admittedAt;
+        internal int SiteConcurrency { get; } = siteConcurrency;
+        public void Dispose() { if (Interlocked.Exchange(ref disposed, 1) == 0) owner.Release(Host, job); }
+    }
+
+    private sealed class HostPressure
+    {
+        internal int? Limit { get; set; }
+        internal long Generation { get; private set; }
+        internal int ConsecutiveOverloads { get; set; }
+        internal int PeakOnOverload { get; set; }
+        internal long WaitFrom { get; set; }
+        internal TimeSpan Wait { get; set; }
+        internal long LastOverload { get; set; }
+
+        internal TimeSpan TimeRemaining(TimeProvider time, long now) =>
+            Wait == TimeSpan.Zero ? TimeSpan.Zero : Wait - time.GetElapsedTime(WaitFrom, now);
+
+        internal void NextGeneration()
+        {
+            Generation++;
+            ConsecutiveOverloads = 0;
+            PeakOnOverload = 0;
+        }
     }
 
     private sealed class RateBucket

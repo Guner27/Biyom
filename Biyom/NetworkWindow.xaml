@@ -5,19 +5,23 @@
   <TextBlock x:Name="TargetDescription" TextWrapping="Wrap" Margin="0,0,0,12"/>
   <TextBlock Text="{local:Translate 'Toplam hız sınırı (KiB/sn, 0 sınırsız)'}"/>
   <TextBox x:Name="SpeedBox" Margin="0,5,0,10"/>
-  <TextBlock x:Name="ConnectionsLabel" Text="{local:Translate 'Toplam bağlantı sınırı (1–32)'}"/>
+  <TextBlock x:Name="ConnectionsLabel" Text="{local:Translate 'Toplam bağlantı sınırı (1–64)'}"/>
   <TextBox x:Name="ConnectionsBox" Margin="0,5,0,10"/>
+  <ComboBox x:Name="FileOverride" Margin="0,5,0,10" Visibility="Collapsed" DisplayMemberPath="Label" SelectedValuePath="Value"
+   AutomationProperties.Name="{local:Translate 'Bu dosyanın bağlantı sınırı'}"/>
   <StackPanel x:Name="GlobalOptions">
-   <TextBlock Text="{local:Translate 'Varsayılan site ve dosya bağlantı sınırı (1–32)'}"/>
+   <TextBlock Text="{local:Translate 'Varsayılan site ve dosya bağlantı sınırları'}"/>
    <StackPanel Orientation="Horizontal" Margin="0,5,0,10">
     <TextBlock Text="{local:Translate 'Site'}" VerticalAlignment="Center"/><TextBox x:Name="SiteDefault" Width="55" Margin="7,0,18,0"/>
-    <TextBlock Text="{local:Translate 'Dosya'}" VerticalAlignment="Center"/><TextBox x:Name="FileDefault" Width="55" Margin="7,0,0,0"/>
+    <TextBlock Text="{local:Translate 'Dosya'}" VerticalAlignment="Center"/><ComboBox x:Name="FileDefault" Width="88" Margin="7,0,0,0"
+     DisplayMemberPath="Label" SelectedValuePath="Value" AutomationProperties.Name="{local:Translate 'Dosya başına bağlantı sınırı'}"/>
    </StackPanel>
+   <TextBlock Text="{local:Translate 'Bir indirme için geçerli bağlantı sınırlarının en düşüğü uygulanır.'}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
    <TextBlock Text="{local:Translate 'Site kuralları'}" FontWeight="SemiBold" Margin="0,8,0,5"/>
    <ListBox x:Name="SiteList" DisplayMemberPath="Host" Height="80" SelectionChanged="SiteSelected"/>
    <TextBox x:Name="HostBox" Margin="0,6,0,6" AutomationProperties.Name="{local:Translate 'Site alan adı'}"/>
    <StackPanel Orientation="Horizontal">
-    <TextBlock Text="{local:Translate 'Bağlantı'}" VerticalAlignment="Center"/><TextBox x:Name="SiteConnections" Width="46" Text="4" Margin="6,0,12,0"/>
+    <TextBlock Text="{local:Translate 'Bağlantı'}" VerticalAlignment="Center"/><TextBox x:Name="SiteConnections" Width="46" Margin="6,0,12,0"/>
     <TextBlock Text="{local:Translate 'KiB/sn'}" VerticalAlignment="Center"/><TextBox x:Name="SiteSpeed" Width="65" Text="0" Margin="6,0,12,0"/>
     <Button Content="{local:Translate 'Kuralı Ekle'}" Click="AddRule_Click"/>
     <Button Content="{local:Translate 'Kuralı Kaldır'}" Click="RemoveRule_Click" Margin="0"/>

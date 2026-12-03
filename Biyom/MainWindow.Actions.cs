@@ -183,7 +183,7 @@ public partial class MainWindow
             DateAdded = DateTimeOffset.UtcNow,
             Url = original.Url, SourcePage = original.SourcePage, Folder = original.Folder, FileName = original.FileName,
             QueueName = original.QueueName, CategoryOverride = original.CategoryOverride, MediaOnly = original.MediaOnly, ImageOnly = original.ImageOnly,
-            GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession,
+            GeneralFile = original.GeneralFile, Cookie = original.Cookie, NeedsSession = original.NeedsSession, Referer = original.Referer,
             Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, RecordingSeconds = original.RecordingSeconds,
             SubtitleFormat = original.SubtitleFormat, SubtitleBytes = original.SubtitleBytes, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,

@@ -90,14 +90,17 @@ public partial class ProgressWindow : Window
 
     private void UpdateHttpRows()
     {
+        HttpStatistics.Visibility = job.IsBrowserImage ? Visibility.Collapsed : Visibility.Visible;
+        ActiveHttpConnections.Text = F("{0:N0}", job.ActiveHttpRequests);
+        HttpRequestCount.Text = F("{0:N0}", job.HttpRequestsSent);
         var parts = job.Parts.ToArray();
         if (lastStatus == job.Status && snapshot.SequenceEqual(parts)) return;
+        DiskBlockCount.Text = parts.Length == 0 ? "—" :
+            F("{0:N0} / {1:N0} hazır", parts.Count(part => part.Status == "Hazır"), parts.Length);
         snapshot = parts;
         bool stopped = job.Status is "Duraklatıldı" or "Hata";
-        int transferring = stopped ? 0 : parts.Count(part => part.Status is "İndiriliyor" or "Bağlanıyor");
-        int pending = parts.Count(part => part.Status == "Bekliyor");
-        PartSummary.Text = parts.Length == 0 ? T("Sunucu bayt aralıklarını desteklerse indirme parçaları burada görünür.") :
-            F("{0:N0} parça · {1:N0} etkin bağlantı · {2:N0} bekliyor", parts.Length, transferring, pending);
+        PartSummary.Text = parts.Length == 0 && !job.IsBrowserImage ? T("Parçalı indirmelerde disk blokları burada görünür.") : "";
+        PartSummary.Visibility = PartSummary.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var rows = parts.Select((part, index) =>
         {
             bool interrupted = stopped && part.Status is "İndiriliyor" or "Bağlanıyor";

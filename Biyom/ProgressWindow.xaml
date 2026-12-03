@@ -48,6 +48,21 @@
     </TextBlock>
     <TextBlock Grid.Column="2" Text="{Binding SpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
    </Grid>
+   <Grid x:Name="HttpStatistics" Margin="0,12,0,0" Visibility="Collapsed">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel>
+     <TextBlock Text="{local:Translate 'Etkin bağlantı'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+     <TextBlock x:Name="ActiveHttpConnections" AutomationProperties.AutomationId="ActiveHttpConnections" FontWeight="SemiBold"/>
+    </StackPanel>
+    <StackPanel Grid.Column="1" HorizontalAlignment="Center">
+     <TextBlock Text="{local:Translate 'Toplam HTTP isteği'}" Foreground="{DynamicResource Muted}" FontSize="11" TextAlignment="Center"/>
+     <TextBlock x:Name="HttpRequestCount" AutomationProperties.AutomationId="HttpRequestCount" FontWeight="SemiBold" TextAlignment="Center"/>
+    </StackPanel>
+    <StackPanel Grid.Column="2" HorizontalAlignment="Right">
+     <TextBlock Text="{local:Translate 'Disk blokları'}" Foreground="{DynamicResource Muted}" FontSize="11" TextAlignment="Right"/>
+     <TextBlock x:Name="DiskBlockCount" AutomationProperties.AutomationId="DiskBlockCount" FontWeight="SemiBold" TextAlignment="Right"/>
+    </StackPanel>
+   </Grid>
    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
     <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
      <DataTrigger Binding="{Binding TransferEngine}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>

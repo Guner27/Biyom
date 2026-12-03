@@ -250,6 +250,10 @@ public partial class MainWindow : Window
             if (!CanRenew(target)) return new(false, "Biyom'ta bağlantısı yenilenecek indirmeyi seçin.");
             return await RenewAsync(target!, request.Url, request.Cookie, token, request.SourcePage);
         }
+        if (request.Action == "download" && renewalTarget is Guid targetId &&
+            jobs.FirstOrDefault(job => job.Id == targetId) is { } mediaTarget && CanRenew(mediaTarget) &&
+            DownloadEngine.SameResourcePath(mediaTarget.Url, request.Url))
+            return await RenewAsync(mediaTarget, request.Url, request.Cookie, token, request.SourcePage, request.Referer);
         var existing = jobs.FirstOrDefault(job => job.BrowserRequestId == request.RequestId);
         if (existing != null) return new(true, "İstek daha önce alındı.", existing.Id.ToString());
         if (request.Action == "offer-batch")
@@ -340,7 +344,7 @@ public partial class MainWindow : Window
                 System.Net.HttpStatusCode.Forbidden => T("Sunucu isteği reddetti (HTTP 403). Videoyu tarayıcıda yeniden açıp tekrar deneyin."),
                 System.Net.HttpStatusCode.Unauthorized => T("Sunucu oturum doğrulaması istedi (HTTP 401)."),
                 System.Net.HttpStatusCode.NotFound when j.MediaOnly => T("Medya adresi bulunamadı (HTTP 404). Videoyu tarayıcıda yeniden açıp tekrar seçin."),
-                System.Net.HttpStatusCode.Gone => T("Bağlantı artık geçerli değil (HTTP 410). Kaynaktan yeni bir bağlantı alın."),
+                System.Net.HttpStatusCode.Gone => T("Bağlantı artık geçerli değil (HTTP 410). Görevin menüsünden Bağlantıyı yenile seçeneğini kullanın."),
                 _ => ex.Message
             };
             DownloadStorage.Log(j, ex, j.UsesMediaTool ? "media" : "http");
@@ -474,7 +478,7 @@ public partial class MainWindow : Window
         DetailName.Text = count > 1 ? F("{0} indirme seçildi", count) : Selected?.FileName ?? T("Bir indirme seçin");
         DetailUrl.Text = count > 1 ? "" : Selected is { } j ? $"{j.ReceivedText} / {T(j.SizeText)}   •   {j.Url}" : T("Başlamak için Bağlantı Ekle düğmesini kullanın.");
         DetailMessage.Text = count > 1 ? "" : Selected is { } selected && selected.Id == renewalTarget
-            ? T("Tarayıcıda yeni dosya bağlantısına sağ tıklayıp Biyom'a yenileme bağlantısı gönderin.")
+            ? T("Tarayıcıda yeni dosya bağlantısını gönderin veya video panelinde aynı kaynağı yeniden seçin.")
             : T(Selected?.Error ?? "");
         RefreshSelectionActions();
     }

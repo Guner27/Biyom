@@ -6,6 +6,8 @@ namespace Biyom;
 
 public partial class NetworkWindow : Window
 {
+    private sealed record ConnectionChoice(int Value, string Label);
+
     private readonly bool forFile;
     private readonly ObservableCollection<SiteLimit> siteRules;
     internal NetworkSettings Settings { get; private set; }
@@ -22,10 +24,12 @@ public partial class NetworkWindow : Window
         if (job is not null)
         {
             TargetDescription.Text = job.FileName;
-            ConnectionsLabel.Text = T("Bu dosyanın eşzamanlı bağlantı sınırı (1–32, 0 varsayılan)");
+            ConnectionsLabel.Text = T("Bu dosyanın bağlantı sınırı");
+            ConnectionsBox.Visibility = Visibility.Collapsed;
+            FileOverride.Visibility = Visibility.Visible;
             GlobalOptions.Visibility = Visibility.Collapsed;
             SpeedBox.Text = job.SpeedLimitKiB.ToString();
-            ConnectionsBox.Text = job.ConnectionLimit.ToString();
+            SetConnectionChoices(FileOverride, job.ConnectionLimit, includeDefault: true);
         }
         else
         {
@@ -33,7 +37,8 @@ public partial class NetworkWindow : Window
             SpeedBox.Text = Settings.SpeedKiB.ToString();
             ConnectionsBox.Text = Settings.Connections.ToString();
             SiteDefault.Text = Settings.DefaultSiteConnections.ToString();
-            FileDefault.Text = Settings.DefaultFileConnections.ToString();
+            SiteConnections.Text = SiteDefault.Text;
+            SetConnectionChoices(FileDefault, Settings.DefaultFileConnections);
         }
     }
 
@@ -51,7 +56,7 @@ public partial class NetworkWindow : Window
         if (host is null || !Number(SiteConnections, 1, NetworkSettings.MaxConnections, out int connections) ||
             !Number(SiteSpeed, 0, NetworkSettings.MaxSpeed, out int speed))
         {
-            MessageBox.Show(this, T("Site alan adını, 1–32 arası bağlantı ve geçerli hız değerini girin."), Title);
+            MessageBox.Show(this, T("Site alan adını, 1–64 arası bağlantı ve geçerli hız değerini girin."), Title);
             return;
         }
         SiteLimit? old = siteRules.FirstOrDefault(rule => rule.Host == host);
@@ -68,8 +73,7 @@ public partial class NetworkWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (!Number(SpeedBox, 0, NetworkSettings.MaxSpeed, out int speed) ||
-            !Number(ConnectionsBox, forFile ? 0 : 1, NetworkSettings.MaxConnections, out int connections))
+        if (!Number(SpeedBox, 0, NetworkSettings.MaxSpeed, out int speed))
         {
             MessageBox.Show(this, T("Hız ve bağlantı değerlerini kontrol edin."), Title);
             return;
@@ -77,19 +81,29 @@ public partial class NetworkWindow : Window
         if (forFile)
         {
             FileSpeed = speed;
-            FileConnections = connections;
+            FileConnections = (int)FileOverride.SelectedValue;
         }
         else
         {
-            if (!Number(SiteDefault, 1, NetworkSettings.MaxConnections, out int site) ||
-                !Number(FileDefault, 1, NetworkSettings.MaxConnections, out int file))
+            if (!Number(ConnectionsBox, 1, NetworkSettings.MaxConnections, out int connections) ||
+                !Number(SiteDefault, 1, NetworkSettings.MaxConnections, out int site))
             {
-                MessageBox.Show(this, T("Site ve dosya bağlantı sınırları 1–32 arasında olmalıdır."), Title);
+                MessageBox.Show(this, T("Toplam ve site bağlantı sınırları 1–64 arasında olmalıdır."), Title);
                 return;
             }
-            Settings = new(connections, speed, site, file, siteRules.ToArray());
+            Settings = new(connections, speed, site, (int)FileDefault.SelectedValue, siteRules.ToArray());
         }
         DialogResult = true;
+    }
+
+    private static void SetConnectionChoices(ComboBox box, int value, bool includeDefault = false)
+    {
+        int selected = Math.Clamp(value, includeDefault ? 0 : 1, NetworkSettings.MaxConnections);
+        var values = NetworkSettings.FileConnectionChoices.Append(selected);
+        if (includeDefault) values = values.Prepend(0);
+        box.ItemsSource = values.Distinct().Order().Select(count =>
+            new ConnectionChoice(count, count == 0 ? T("Varsayılan") : count.ToString())).ToArray();
+        box.SelectedValue = selected;
     }
 
     private static bool Number(TextBox box, int min, int max, out int number)

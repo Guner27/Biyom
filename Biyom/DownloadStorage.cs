@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -9,7 +10,7 @@ namespace Biyom;
 internal static class DownloadStorage
 {
     private static readonly object LogGate = new();
-    private static readonly Regex ArtifactName = new(@"^\.(?:(?<id>[a-f0-9]{32})\.(?:akis|biyom)-(?:part|state(?:\.tmp)?|chunks)|(?:akis|biyom)-youtube-(?<id>[a-f0-9]{32}))$",
+    private static readonly Regex ArtifactName = new(@"^\.(?:(?<id>[a-f0-9]{32})\.(?:akis|biyom)-(?:part|state(?:\.tmp)?|blocks|chunks)|(?:akis|biyom)-youtube-(?<id>[a-f0-9]{32}))$",
         RegexOptions.CultureInvariant);
     private static readonly Regex ChunkName = new(@"^\d{4}\.part(?:\.tmp|\.hash)?$", RegexOptions.CultureInvariant);
 
@@ -69,6 +70,7 @@ internal static class DownloadStorage
     }
 
     internal static string StatePath(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.Id:N}.{job.ArtifactBrand}-state");
+    internal static string BlockReceiptPath(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.Id:N}.{job.ArtifactBrand}-blocks");
     internal static string ChunkFolder(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.Id:N}.{job.ArtifactBrand}-chunks");
     internal static string ChunkPath(DownloadJob job, int index) => Path.Combine(ChunkFolder(job), $"{index:D4}.part");
     internal static string YoutubeFolder(DownloadJob job) => Path.Combine(ArtifactFolder(job), $".{job.ArtifactBrand}-youtube-{job.Id:N}");
@@ -84,7 +86,7 @@ internal static class DownloadStorage
         job.UsesLegacyArtifacts = false;
 
         bool HasArtifacts() => Directory.Exists(YoutubeFolder(job)) || File.Exists(StatePath(job)) ||
-            File.Exists(StatePath(job) + ".tmp") || File.Exists(job.PartPath) || Directory.Exists(ChunkFolder(job));
+            File.Exists(StatePath(job) + ".tmp") || File.Exists(job.PartPath) || File.Exists(BlockReceiptPath(job)) || Directory.Exists(ChunkFolder(job));
     }
 
     internal static bool HasSpace(string folder, long bytes)
@@ -107,6 +109,17 @@ internal static class DownloadStorage
         catch (IOException) { return null; }
     }
 
+    internal static long? AllocatedBytes(string path)
+    {
+        if (!File.Exists(path)) return 0;
+        if (!OperatingSystem.IsWindows()) return null;
+        uint low = GetCompressedFileSize(path, out uint high);
+        return low == uint.MaxValue && Marshal.GetLastPInvokeError() != 0 ? null : ((long)high << 32) | low;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetCompressedFileSizeW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetCompressedFileSize(string path, out uint high);
+
     [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetDiskFreeSpaceEx(string folder, out long available, out long size, out long free);
@@ -122,6 +135,7 @@ internal static class DownloadStorage
         if (!Directory.Exists(ArtifactFolder(job))) return;
         if (!job.UsesLegacyArtifacts) EnsureRegularDirectory(ArtifactFolder(job));
         File.Delete(job.PartPath);
+        File.Delete(BlockReceiptPath(job));
         RemoveChunks(job);
         File.Delete(StatePath(job) + ".tmp");
         File.Delete(StatePath(job));
@@ -152,6 +166,7 @@ internal static class DownloadStorage
             {
                 if (!job.UsesLegacyArtifacts) EnsureRegularDirectory(ArtifactFolder(job));
                 RemoveChunks(job);
+                File.Delete(BlockReceiptPath(job));
                 File.Delete(StatePath(job) + ".tmp");
             }
         }
@@ -241,7 +256,22 @@ internal static class DownloadStorage
                 if (File.Exists(path) && new FileInfo(path).Length >= 512 * 1024)
                     File.Move(path, path + ".previous", overwrite: true);
                 // Log safe descriptions rather than source URLs, paths, or raw tool output.
-                var status = ((error as HttpRequestException) ?? error.InnerException as HttpRequestException)?.StatusCode;
+                DownloadEngine.TemporaryFailure? transient = null;
+                System.Net.HttpStatusCode? status = null;
+                HttpRequestError? network = null;
+                SocketError? socket = null;
+                for (Exception? cause = error; cause is not null; cause = cause.InnerException)
+                {
+                    if (cause is DownloadEngine.TemporaryFailure failure) transient ??= failure;
+                    if (cause is HttpRequestException request)
+                    {
+                        status ??= request.StatusCode;
+                        if (request.HttpRequestError != HttpRequestError.Unknown) network ??= request.HttpRequestError;
+                    }
+                    if (cause is HttpIOException body && body.HttpRequestError != HttpRequestError.Unknown)
+                        network ??= body.HttpRequestError;
+                    if (cause is SocketException connection) socket ??= connection.SocketErrorCode;
+                }
                 var detail = error switch
                 {
                     MediaToolFailure tool => tool.Diagnostic,
@@ -256,7 +286,12 @@ internal static class DownloadStorage
                     IOException => "Dosya veya veri aktarım işlemi tamamlanamadı.",
                     _ => "İşlem tamamlanamadı."
                 };
-                File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {stage} job={job?.Id:N} error={error.GetType().Name} http={(int?)status} hresult=0x{error.HResult:X8} mesaj={detail}{Environment.NewLine}");
+                string diagnostics = transient?.Phase is { } phase ? $" phase={phase}" : "";
+                if (transient?.RangeCapacity is int capacity) diagnostics += $" parallel={capacity}";
+                if (transient?.DuringRangeProbe == true) diagnostics += " operation=RangeProbe";
+                if (network is { } networkError) diagnostics += $" network={networkError}";
+                if (socket is { } socketError) diagnostics += $" socket={socketError}";
+                File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {stage} job={job?.Id:N} error={error.GetType().Name} http={(int?)status} hresult=0x{error.HResult:X8}{diagnostics} mesaj={detail}{Environment.NewLine}");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

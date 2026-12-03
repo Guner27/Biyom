@@ -74,12 +74,17 @@ public sealed partial class DownloadEngine
         return sample.IsSuccessStatusCode && IsImageResponse(sample) ? SuggestedImageName(sample) : null;
     }
 
-    internal sealed record Replacement(bool PreservesProgress, string Url, string Cookie,
+    internal sealed record Replacement(bool PreservesProgress, string Url, string Cookie, string Referer,
         TransferState? State, bool CanPreserve, string PreviousKey);
 
-    internal async Task<Replacement> InspectReplacementAsync(DownloadJob job, string url, string cookie, CancellationToken token)
+    internal async Task<Replacement> InspectReplacementAsync(DownloadJob job, string url, string cookie, CancellationToken token, string referer = "")
     {
-        using var response = await InspectNewAddressAsync(url, cookie, token);
+        var requested = new Uri(url);
+        var page = Uri.TryCreate(referer, UriKind.Absolute, out var origin) &&
+            origin.Scheme is "http" or "https" && origin.UserInfo.Length == 0 && origin.Fragment.Length == 0 &&
+            (requested.Scheme == "https" || origin.Scheme == "http") ? origin : null;
+        Uri? FirstRequestReferer(Uri target) => target.AbsoluteUri == requested.AbsoluteUri ? page : null;
+        using var response = await InspectNewAddressAsync(url, cookie, token, FirstRequestReferer);
         EnsureSuccess(response);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
             throw new IOException("Yeni adres indirilebilir bir dosya döndürmedi.");
@@ -91,25 +96,87 @@ public sealed partial class DownloadEngine
             throw new IOException("Yeni bağlantı geçerli bir byte aralığı döndürmedi.");
         long? length = full ? response.Content.Headers.ContentLength : range!.Length;
         string? tag = StrongTag(response.Headers.ETag?.ToString());
-        string responseKey = UrlKey(response.RequestMessage!.RequestUri!.AbsoluteUri);
+        string effectiveAddress = response.RequestMessage!.RequestUri!.AbsoluteUri;
+        string responseKey = UrlKey(effectiveAddress);
         var digests = ReadDigests(response, full);
+        response.Dispose();
         long progress = RestoreProgress(job);
-        bool sameByDigest = state?.Digests?.Intersect(digests).Any() == true &&
-            !state.Digests.Any(old => digests.Any(current => old.Algorithm == current.Algorithm && old != current));
-        bool same = state is { Ready: false } && tag is not null && state.Total.HasValue && length == state.Total &&
-            ((state.ResponseKey == responseKey && state.Tag == tag) || sameByDigest);
+        bool digestConflict = state?.Digests?.Any(old => digests.Any(current => old.Algorithm == current.Algorithm && old != current)) == true;
+        bool sameByDigest = state?.Digests?.Intersect(digests).Any() == true;
+        bool same = false;
+        if (state is { Ready: false } && tag is not null && state.Total is long total && length == total)
+        {
+            same = !digestConflict && ((state.ResponseKey == responseKey && state.Tag == tag) || sameByDigest);
+            // A refreshed signed URL can select the same direct resource with a different query.
+            if (!same && progress > 0 && state.Tag == tag && state.ResponseKey == UrlKey(new Uri(job.Url).AbsoluteUri) &&
+                SameResourcePath(job.Url, effectiveAddress) &&
+                !digestConflict)
+            {
+                same = await VerifySavedSamplesAsync(job, state, url, cookie, responseKey, FirstRequestReferer, token);
+            }
+        }
         var updated = same ? state! with { SourceKey = UrlKey(url), ResponseKey = responseKey, Tag = tag,
             Digests = CombineDigests(state!.Digests, digests) } : null;
-        return new(same && progress > 0, url, cookie, updated, same || progress == 0, UrlKey(job.Url));
+        return new(same && progress > 0, url, cookie, page?.AbsoluteUri ?? "", updated, same || progress == 0, UrlKey(job.Url));
     }
 
-    private async Task<HttpResponseMessage> InspectNewAddressAsync(string url, string cookie, CancellationToken token)
+    internal static bool SameResourcePath(string previous, string next) =>
+        Uri.TryCreate(previous, UriKind.Absolute, out var left) && Uri.TryCreate(next, UriKind.Absolute, out var right) &&
+        left.GetLeftPart(UriPartial.Path) == right.GetLeftPart(UriPartial.Path);
+
+    private async Task<bool> VerifySavedSamplesAsync(DownloadJob job, TransferState state, string url, string cookie,
+        string responseKey, Func<Uri, Uri?> referer, CancellationToken token)
     {
-        var response = await RequestAsync(url, null, null, null, token, cookie, HttpMethod.Head);
+        if (state.ChunkSize <= 0)
+            return await MatchesAsync(job.PartPath, 0, 0, state.Committed) &&
+                (state.Committed <= BufferSize || await MatchesAsync(job.PartPath, 0, state.Committed - BufferSize, BufferSize));
+
+        var parts = job.Parts;
+        int first = Array.FindIndex(parts, part => part.Received > 0);
+        int last = Array.FindLastIndex(parts, part => part.Received > 0);
+        if (first < 0 || !await MatchesBlockAsync(first, 0)) return false;
+
+        long tailOffset = Math.Max(0, parts[last].Received - BufferSize);
+        return (first == last && tailOffset == 0) || await MatchesBlockAsync(last, tailOffset);
+
+        Task<bool> MatchesBlockAsync(int index, long offset)
+        {
+            var block = parts[index];
+            return state.Positioned
+                ? MatchesAsync(job.PartPath, 0, block.Start + offset, block.Received - offset)
+                : MatchesAsync(DownloadStorage.ChunkPath(job, index), block.Start, offset, block.Received - offset);
+        }
+
+        async Task<bool> MatchesAsync(string path, long rangeStart, long fileOffset, long available)
+        {
+            int count = (int)Math.Min(BufferSize, available);
+            if (count <= 0) return false;
+            long start = rangeStart + fileOffset;
+            long end = start + count - 1;
+            using var sample = await RequestAsync(url, start, end, state.Tag, token, cookie, streamReferer: referer);
+            if (!ValidRange(sample, start, end, state.Total!.Value, state.Tag!, responseKey, requireTag: true))
+            {
+                EnsureSuccess(sample);
+                return false;
+            }
+            CheckContent(sample, job);
+            using var remote = new MemoryStream(count);
+            await CopyResponseAsync(sample, remote, count, token, null, (_, _) => { });
+            await using var local = File.OpenRead(path);
+            local.Position = fileOffset;
+            byte[] data = new byte[count];
+            await local.ReadExactlyAsync(data, token);
+            return remote.GetBuffer().AsSpan(0, count).SequenceEqual(data);
+        }
+    }
+
+    private async Task<HttpResponseMessage> InspectNewAddressAsync(string url, string cookie, CancellationToken token, Func<Uri, Uri?> referer)
+    {
+        var response = await RequestAsync(url, null, null, null, token, cookie, HttpMethod.Head, streamReferer: referer);
         if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented))
             return response;
         response.Dispose();
-        return await RequestAsync(url, 0, 0, null, token, cookie);
+        return await RequestAsync(url, 0, 0, null, token, cookie, streamReferer: referer);
     }
     internal static void ApplyReplacement(DownloadJob job, Replacement replacement)
     {
@@ -123,7 +190,7 @@ public sealed partial class DownloadEngine
         }
         job.Url = replacement.Url;
         job.Cookie = replacement.Cookie;
-        job.Referer = "";
+        job.Referer = replacement.Referer;
         job.NeedsSession = replacement.Cookie.Length > 0;
         job.ETag = replacement.State?.Tag;
         job.Status = "Duraklatıldı";

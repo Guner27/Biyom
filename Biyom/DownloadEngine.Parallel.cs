@@ -9,17 +9,27 @@ namespace Biyom;
 
 public sealed partial class DownloadEngine
 {
+    private const long RetryRangeLimit = 32L * 1024 * 1024;
+    private const int RangeRetryCount = 2;
     private sealed class ParallelRange(int first, int end)
     {
-        internal int First { get; } = first;
-        internal int RequestedEnd { get; } = end;
+        internal int First { get; private set; } = first;
+        internal int RequestedEnd { get; private set; } = end;
         internal int End { get; set; } = end;
         internal int NextBlock { get; set; } = first;
         internal bool CanSplit { get; set; }
+
+        internal void RestartAt(int first)
+        {
+            First = first;
+            NextBlock = first;
+            RequestedEnd = End;
+            CanSplit = false;
+        }
     }
 
     private async Task DownloadParallelAsync(DownloadJob job, TransferState state, TransferProgress progress,
-        CancellationToken token, Action? checkpoint)
+        int? retryConnections, CancellationToken token, Action? checkpoint)
     {
         long total = state.Total!.Value;
         long chunkSize = state.ChunkSize;
@@ -27,13 +37,18 @@ public sealed partial class DownloadEngine
         var parts = Enumerable.Range(0, count).Select(index =>
             new DownloadPart(index * chunkSize, Math.Min(total - 1, (index + 1L) * chunkSize - 1), 0, "Bekliyor")).ToArray();
         job.Parts = parts;
-        string folder = DownloadStorage.ChunkFolder(job);
-        Directory.CreateDirectory(folder);
-        DownloadStorage.EnsureRegularDirectory(folder);
-        // An interrupted assembly can be rebuilt from the durable chunks.
-        File.Delete(job.PartPath);
+        using var positioned = state.Positioned ? new PositionedDownload(job, count) : null;
+        if (positioned is null)
+        {
+            string folder = DownloadStorage.ChunkFolder(job);
+            Directory.CreateDirectory(folder);
+            DownloadStorage.EnsureRegularDirectory(folder);
+            // An interrupted legacy assembly can be rebuilt from the durable chunks.
+            File.Delete(job.PartPath);
+        }
         long remaining = total;
         int missing = 0;
+        var gaps = new List<(int First, int End)>();
         var pending = new PriorityQueue<(int First, int End), int>();
         int firstMissing = -1;
         long Offset(int index) => Math.Min(total, index * chunkSize);
@@ -43,8 +58,10 @@ public sealed partial class DownloadEngine
         {
             if (index < count)
             {
-                string piece = DownloadStorage.ChunkPath(job, index);
-                if (!await ValidStoredChunkAsync(piece, Length(index), token))
+                bool valid = positioned is null
+                    ? await ValidStoredChunkAsync(DownloadStorage.ChunkPath(job, index), Length(index), token)
+                    : await positioned.IsValidBlockAsync(index, Offset(index), Length(index), token);
+                if (!valid)
                 {
                     missing++;
                     if (firstMissing < 0) firstMissing = index;
@@ -55,29 +72,42 @@ public sealed partial class DownloadEngine
             }
             if (firstMissing >= 0)
             {
-                pending.Enqueue((firstMissing, index), firstMissing - index);
+                gaps.Add((firstMissing, index));
                 firstMissing = -1;
             }
         }
 
-        DownloadStorage.RequireSpace(job.Folder, checked(remaining + total));
+        long requiredSpace = positioned is null ? checked(remaining + total) :
+            Math.Max(0, total - (DownloadStorage.AllocatedBytes(job.PartPath) ?? total - remaining));
+        DownloadStorage.RequireSpace(job.Folder, requiredSpace);
         SaveTransfer(job, state);
         job.ETag = state.Tag;
         progress.Begin(total - remaining, total);
         checkpoint?.Invoke();
 
-        string initialHost = HostKey(new Uri(job.Url));
+        var sourceUri = new Uri(job.Url);
+        string initialHost = HostKey(sourceUri);
         string responseHost = initialHost;
-        // Probe a real byte range before trusting a server, including after restarting Biyom.
-        if (pending.Count > 0)
+        // A previously validated direct transfer can request its missing blocks immediately.
+        // Each response still has to pass the full byte range and validator checks.
+        bool canResumeDirectly = missing < count && state.ResponseKey == UrlKey(sourceUri.AbsoluteUri);
+        if (missing > 0 && !canResumeDirectly)
         {
-            using var probe = await RequestAsync(job.Url, 0, 0, state.Tag, token, job.Cookie, job: job);
-            EnsurePartialResponse(probe, state, 0, 0);
-            CheckContent(probe, job);
-            responseHost = HostKey(probe.RequestMessage!.RequestUri!);
-            await CopyResponseAsync(probe, Stream.Null, 1, token, job, (_, _) => { });
-            state = state with { Digests = CombineDigests(state.Digests, ReadDigests(probe, full: false)) };
-            SaveTransfer(job, state);
+            try
+            {
+                using var probe = await RequestAsync(job.Url, 0, 0, state.Tag, token, job.Cookie, job: job);
+                EnsurePartialResponse(probe, state, 0, 0);
+                CheckContent(probe, job);
+                responseHost = HostKey(probe.RequestMessage!.RequestUri!);
+                await CopyResponseAsync(probe, Stream.Null, 1, token, job, (_, _) => { });
+                state = state with { Digests = CombineDigests(state.Digests, ReadDigests(probe, full: false)) };
+                SaveTransfer(job, state);
+            }
+            catch (TemporaryFailure failure)
+            {
+                failure.DuringRangeProbe = true;
+                throw;
+            }
         }
 
         using var group = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -85,13 +115,44 @@ public sealed partial class DownloadEngine
         var failures = new List<Exception>();
         var active = new List<ParallelRange>();
         TaskCompletionSource scheduleChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        int capacity = limits.WorkerCapacity(job, responseHost);
+        int workerLimit = retryConnections ?? NetworkSettings.MaxConnections;
+        // Plan for the configured limit so an active retry can use newly opened slots.
+        int capacity = Math.Min(workerLimit, limits.WorkerCapacity(job, responseHost, includeLearnedLimit: false));
         // Split the remaining work into long requests sized for the available connection limit.
         // The smaller durable disk checkpoints are independent of the HTTP request size.
-        int blocksPerRange = (missing + capacity - 1) / capacity;
+        int rangeCount = Math.Min(capacity, (missing + 1) / 2);
+        int balancedSize = rangeCount == 0 ? 0 : (missing + rangeCount - 1) / rangeCount;
+        int maxRetryBlocks = retryConnections.HasValue ? (int)Math.Max(1, RetryRangeLimit / chunkSize) : int.MaxValue;
+        int blocksPerRange = Math.Min(balancedSize, maxRetryBlocks);
+        if (gaps.Count == 1 && balancedSize <= maxRetryBlocks)
+        {
+            int first = gaps[0].First;
+            int blocks = Math.DivRem(missing, rangeCount, out int extra);
+            for (int index = 0; index < rangeCount; index++)
+            {
+                int length = blocks + (index < extra ? 1 : 0);
+                pending.Enqueue((first, first + length), -length);
+                first += length;
+            }
+        }
+        else
+        {
+            foreach (var (first, end) in gaps) pending.Enqueue((first, end), first - end);
+        }
         int minimumDonorTail = Math.Max(2, (blocksPerRange + 3) / 4);
-        int workers = Math.Min(NetworkSettings.MaxConnections, missing);
+        int splitsLeft = retryConnections.HasValue ? 0 : Math.Min(8, rangeCount / 2);
+        int workers = Math.Min(workerLimit, missing);
         await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => WorkAsync()));
+        if (token.IsCancellationRequested || failures.Count > 0)
+        {
+            long durableBytes = 0;
+            for (int index = 0; index < parts.Length; index++)
+            {
+                if (parts[index].Status == "Hazır") durableBytes += parts[index].Received;
+                else parts[index] = parts[index] with { Received = 0, Status = "Bekliyor" };
+            }
+            job.Received = durableBytes;
+        }
         token.ThrowIfCancellationRequested();
         if (failures.Count > 0)
         {
@@ -99,17 +160,22 @@ public sealed partial class DownloadEngine
             var failure = failures.Find(error => error is RangeRejected) ??
                 failures.Find(error => error is not TemporaryFailure) ??
                 failures.OfType<TemporaryFailure>().OrderByDescending(error => error.RetryAfter).First();
+            if (failure is TemporaryFailure transient) transient.RangeCapacity = capacity;
             ExceptionDispatchInfo.Capture(failure).Throw();
         }
 
-        DownloadStorage.RequireSpace(job.Folder, total);
-        job.StopSpeedMeasurement();
-        job.TransferStage = "Parçalar birleştiriliyor";
-        job.IsProcessing = true;
-        job.Refresh();
-        await using (var target = new FileStream(job.PartPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            BufferSize, FileOptions.Asynchronous))
+        if (parts.Any(part => part.Status != "Hazır"))
+            throw new IOException("Bir veya daha fazla parça doğrulanamadı. Dosya tamamlanmadı.");
+
+        if (positioned is null)
         {
+            DownloadStorage.RequireSpace(job.Folder, total);
+            job.StopSpeedMeasurement();
+            job.TransferStage = "Parçalar birleştiriliyor";
+            job.IsProcessing = true;
+            job.Refresh();
+            await using var target = new FileStream(job.PartPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                BufferSize, FileOptions.Asynchronous);
             for (int index = 0; index < count; index++)
             {
                 await using var part = File.OpenRead(DownloadStorage.ChunkPath(job, index));
@@ -118,6 +184,11 @@ public sealed partial class DownloadEngine
                 await part.CopyToAsync(target, BufferSize, token);
             }
             target.Flush(true);
+        }
+        else
+        {
+            positioned.Finish(total);
+            positioned.Dispose();
         }
         await VerifyAndPublishAsync(job, state with { Committed = total }, token, checkpoint);
 
@@ -137,6 +208,7 @@ public sealed partial class DownloadEngine
                 return new ParallelRange(interval.First, end);
             }
 
+            if (splitsLeft == 0) return null;
             ParallelRange? donor = null;
             // Keep a busy connection on small tails so moving a few blocks costs no extra request.
             int largestTail = minimumDonorTail - 1;
@@ -153,6 +225,7 @@ public sealed partial class DownloadEngine
             int pivot = donor.NextBlock + (largestTail + 1) / 2;
             var help = new ParallelRange(pivot, donor.End);
             donor.End = pivot;
+            splitsLeft--;
             return help;
         }
 
@@ -170,11 +243,7 @@ public sealed partial class DownloadEngine
                         {
                             range = TakeRange();
                             changed = scheduleChanged.Task;
-                            if (range is not null)
-                            {
-                                active.Add(range);
-                                parts[range.First] = parts[range.First] with { Status = "Bağlanıyor" };
-                            }
+                            if (range is not null) active.Add(range);
                         }
 
                         if (range is not null)
@@ -182,7 +251,7 @@ public sealed partial class DownloadEngine
                             bool received = false;
                             try
                             {
-                                await ReceiveRangeAsync(range, lease);
+                                await ReceiveRangeWithRetryAsync(range, lease);
                                 received = true;
                             }
                             finally
@@ -211,7 +280,56 @@ public sealed partial class DownloadEngine
             }
         }
 
-        async Task ReceiveRangeAsync(ParallelRange range, IDisposable lease)
+        async Task ReceiveRangeWithRetryAsync(ParallelRange range, TransferLimits.Lease initialLease)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                using (var lease = attempt == 0 ? initialLease : await limits.AcquireAsync(initialHost, job, group.Token))
+                {
+                    lock (gate)
+                        parts[range.First] = parts[range.First] with { Status = "Bağlanıyor" };
+
+                    try
+                    {
+                        await ReceiveRangeAsync(range, lease, allowSplit: attempt == 0);
+                        return;
+                    }
+                    catch (TemporaryFailure failure) when (!group.IsCancellationRequested &&
+                        failure.RetryAfter is null && !failure.IsServerOverload)
+                    {
+                        lock (gate)
+                        {
+                            int first = range.First;
+                            while (first < range.End && parts[first].Status == "Hazır") first++;
+                            if (first == range.End) return;
+
+                            // Only the unfinished bytes of this range are discarded. The range stays
+                            // reserved during the delay, so another worker cannot claim the same bytes.
+                            for (int index = first; index < range.End; index++)
+                            {
+                                job.Received -= parts[index].Received;
+                                parts[index] = parts[index] with { Received = 0, Status = "Bekliyor" };
+                            }
+
+                            if (attempt >= RangeRetryCount)
+                            {
+                                // Let the other ranges finish before retrying the download as a whole.
+                                failures.Add(failure);
+                                return;
+                            }
+
+                            range.RestartAt(first);
+                            parts[first] = parts[first] with { Status = "Yeniden denenecek" };
+                        }
+                        job.Refresh();
+                    }
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(1 << attempt), group.Token);
+            }
+        }
+
+        async Task ReceiveRangeAsync(ParallelRange range, TransferLimits.Lease lease, bool allowSplit)
         {
             var rangeToken = group.Token;
             long start = Offset(range.First);
@@ -242,22 +360,22 @@ public sealed partial class DownloadEngine
                     {
                         if (range.NextBlock >= range.End) break;
                         index = range.NextBlock++;
-                        if (index == range.First && checkpointWhileReading)
+                        if (index == range.First && checkpointWhileReading && allowSplit)
                         {
                             range.CanSplit = true;
                             SignalScheduleChanged();
                         }
                     }
 
-                    string piece = DownloadStorage.ChunkPath(job, index);
+                    string? temporary = positioned is null ? DownloadStorage.ChunkPath(job, index) + ".tmp" : null;
                     try
                     {
-                        byte[] hash = await ReceiveBlockAsync(index, piece + ".tmp");
+                        byte[] hash = await ReceiveBlockAsync(index, temporary);
                         staged.Add((index, hash));
                     }
                     catch
                     {
-                        File.Delete(piece + ".tmp");
+                        if (temporary is not null) File.Delete(temporary);
                         throw;
                     }
 
@@ -287,34 +405,39 @@ public sealed partial class DownloadEngine
             }
             finally
             {
-                foreach (var (index, _) in staged)
-                    File.Delete(DownloadStorage.ChunkPath(job, index) + ".tmp");
+                lock (gate) range.CanSplit = false;
+                if (positioned is null)
+                    foreach (var (index, _) in staged)
+                        File.Delete(DownloadStorage.ChunkPath(job, index) + ".tmp");
             }
 
-            async Task<byte[]> ReceiveBlockAsync(int index, string path)
+            async Task<byte[]> ReceiveBlockAsync(int index, string? path)
             {
                 using var blockHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                File.Delete(path); // A previous process may have stopped before publishing this checkpoint.
-                await using var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+                if (path is not null) File.Delete(path); // Discard an unpublished legacy block.
+                await using var target = path is null ? null : new FileStream(path, FileMode.CreateNew, FileAccess.Write,
                     FileShare.None, BufferSize, FileOptions.Asynchronous);
-                long bytesLeft = Length(index);
+                long blockLength = Length(index);
+                long bytesLeft = blockLength;
                 while (bytesLeft > 0)
                 {
                     int bytes = await ReadResponseAsync(source, buffer.AsMemory(0, (int)Math.Min(bytesLeft, buffer.Length)), rangeToken);
-                    if (bytes == 0) throw new TemporaryFailure("Bağlantı dosya tamamlanmadan kapandı.");
+                    if (bytes == 0) throw new TemporaryFailure("Bağlantı dosya tamamlanmadan kapandı.", phase: FailurePhase.BodyEnded);
                     await limits.ThrottleAsync(host, job, bytes, rangeToken);
-                    await target.WriteAsync(buffer.AsMemory(0, bytes), rangeToken);
+                    var data = buffer.AsMemory(0, bytes);
+                    if (target is not null) await target.WriteAsync(data, rangeToken);
+                    else await positioned!.WriteAsync(data, Offset(index) + blockLength - bytesLeft, rangeToken);
                     blockHash.AppendData(buffer, 0, bytes);
                     sha256?.AppendData(buffer, 0, bytes);
                     sha512?.AppendData(buffer, 0, bytes);
                     bytesLeft -= bytes;
                     lock (gate)
                     {
-                        parts[index] = parts[index] with { Received = Length(index) - bytesLeft, Status = "İndiriliyor" };
+                        parts[index] = parts[index] with { Received = blockLength - bytesLeft, Status = "İndiriliyor" };
                         progress.Add(bytes);
                     }
                 }
-                target.Flush(true);
+                target?.Flush(true);
                 return blockHash.GetHashAndReset();
             }
         }
@@ -335,14 +458,18 @@ public sealed partial class DownloadEngine
 
         void CommitBlock(int index, byte[] hash)
         {
-            string piece = DownloadStorage.ChunkPath(job, index);
-            // Publishing the checkpoint after the receipt leaves incomplete files out of resume.
-            using (var receipt = File.Create(piece + ".hash"))
+            if (positioned is not null) positioned.Commit(index, hash);
+            else
             {
-                receipt.Write(hash);
-                receipt.Flush(true);
+                string piece = DownloadStorage.ChunkPath(job, index);
+                // Publishing the checkpoint after the receipt leaves incomplete files out of resume.
+                using (var receipt = File.Create(piece + ".hash"))
+                {
+                    receipt.Write(hash);
+                    receipt.Flush(true);
+                }
+                File.Move(piece + ".tmp", piece, overwrite: true);
             }
-            File.Move(piece + ".tmp", piece, overwrite: true);
             lock (gate)
                 parts[index] = parts[index] with { Received = Length(index), Status = "Hazır" };
         }
@@ -378,13 +505,22 @@ public sealed partial class DownloadEngine
             long total = state.Total!.Value;
             int count = (int)((total - 1) / state.ChunkSize + 1);
             var parts = new DownloadPart[count];
+            var receipts = state.Positioned ? PositionedDownload.ReadReceipts(job, count) : [];
+            var data = new FileInfo(job.PartPath);
+            long presentLength = state.Positioned && data.Exists ? data.Length : 0;
             for (int index = 0; index < count; index++)
             {
-                var part = new FileInfo(DownloadStorage.ChunkPath(job, index));
-                long length = Math.Min(state.ChunkSize, total - index * state.ChunkSize);
-                bool saved = part.Exists && part.Length == length && File.Exists(part.FullName + ".hash");
-                if (saved) received += length;
                 long start = index * state.ChunkSize;
+                long length = Math.Min(state.ChunkSize, total - start);
+                bool saved;
+                if (state.Positioned)
+                    saved = start + length <= presentLength && PositionedDownload.HasReceipt(receipts, index);
+                else
+                {
+                    var part = new FileInfo(DownloadStorage.ChunkPath(job, index));
+                    saved = part.Exists && part.Length == length && File.Exists(part.FullName + ".hash");
+                }
+                if (saved) received += length;
                 parts[index] = new(start, start + length - 1, saved ? length : 0, saved ? "Kayıtlı" : "Bekliyor");
             }
             job.Parts = parts;
@@ -392,7 +528,7 @@ public sealed partial class DownloadEngine
         }
         long present = File.Exists(job.PartPath) ? new FileInfo(job.PartPath).Length : 0;
         if (state is not null) return Math.Min(present, state.Committed);
-        return File.Exists(DownloadStorage.StatePath(job)) ? 0 : present;
+        return File.Exists(DownloadStorage.StatePath(job)) || File.Exists(DownloadStorage.BlockReceiptPath(job)) ? 0 : present;
     }
 
     private static TransferState? LoadTransfer(DownloadJob job)
@@ -404,7 +540,7 @@ public sealed partial class DownloadEngine
             var state = JsonSerializer.Deserialize<TransferState>(File.ReadAllText(path));
             if (state is null || state.SourceKey != UrlKey(job.Url) || state.Committed < 0 || state.Total < state.Committed ||
                 state.ResponseKey is not { Length: 44 } ||
-                state.ChunkSize < 0 || (state.ChunkSize > 0 &&
+                state.ChunkSize < 0 || state.Positioned && state.ChunkSize == 0 || (state.ChunkSize > 0 &&
                 (state.Total is not (> 0 and <= long.MaxValue / 2) || (state.Total.Value - 1) / state.ChunkSize >= 4096 || StrongTag(state.Tag) is null)))
                 return null;
             return state;

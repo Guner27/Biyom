@@ -248,6 +248,23 @@ await Verify("Son hata gerekçesi yazılır, özel adres ve araç çıktısı sa
         !log.Contains("private-value") && !log.Contains("private.test") && !log.Contains("özel-dosya"), "Araç hata kaydı yanlış.");
     return Task.CompletedTask;
 });
+await Verify("Sarmalanmış HTTP ve gövde hatalarının nedeni özel veri olmadan kaydedilir", () =>
+{
+    var job = Job("busy?token=private-value");
+    var busy = new DownloadEngine.TemporaryFailure("private-value", inner:
+        new HttpRequestException("https://private.test/", null, HttpStatusCode.ServiceUnavailable),
+        phase: DownloadEngine.FailurePhase.HttpStatus) { RangeCapacity = 8 };
+    var body = new DownloadEngine.TemporaryFailure("private-value", inner:
+        new HttpIOException(HttpRequestError.ResponseEnded, "private.test", new SocketException((int)SocketError.ConnectionReset)),
+        phase: DownloadEngine.FailurePhase.BodyRead);
+    DownloadStorage.Log(job, new IOException("Kesildi", busy), "http");
+    DownloadStorage.Log(job, new IOException("Kesildi", body), "http");
+    string log = File.ReadAllText(Path.Combine(root, "diagnostics", "download-errors.log"));
+    Check(log.Contains("http=503") && log.Contains("phase=HttpStatus parallel=8") &&
+        log.Contains("phase=BodyRead network=ResponseEnded socket=ConnectionReset") &&
+        !log.Contains("private-value") && !log.Contains("private.test"), "HTTP kesinti ayrıntısı eksik veya özel veri kaydedildi.");
+    return Task.CompletedTask;
+});
 await Verify("İlk bağlantı kopunca otomatik Range ile devam", async () =>
 {
     var j = Job("drop-once");
@@ -266,14 +283,66 @@ await Verify("Kalıcı HTTP hatası tekrar denenmez", async () =>
 await Verify("Uzun Retry-After beklemesi iptal edilebilir", async () =>
 {
     var j = Job("retry-pause");
+    using var waiting = new DownloadEngine();
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
     try
     {
-        await engine.RunAsync(j, stop.Token, () => { if (j.Status == "Yeniden denenecek") stop.Cancel(); });
+        await waiting.RunAsync(j, stop.Token, () => { if (j.Status == "Yeniden denenecek") stop.Cancel(); });
         throw new Exception("Bekleme iptal edilmedi.");
     }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     Check(server.Hits.Count(h => h.Path == "/retry-pause") == 1 && j.Status == "Yeniden denenecek", "İptal sonrası yeniden denendi.");
+
+    var blocked = Job("cooldown-cancel");
+    using var cancelBlocked = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+    try
+    {
+        await waiting.RunAsync(blocked, cancelBlocked.Token);
+        throw new Exception("Sunucu beklerken yeni iş bağlantı açtı.");
+    }
+    catch (OperationCanceledException) when (cancelBlocked.IsCancellationRequested) { }
+    Check(!server.Hits.Any(hit => hit.Path == "/cooldown-cancel"), "Bekleyen istek iptal edilmeden sunucuya ulaştı.");
+});
+await Verify("429 ve 503 ortak Retry-After uygular ve sağlıklı sunucuda kapasite geri gelir", async () =>
+{
+    using var pressured = new DownloadEngine();
+    pressured.ConfigureLimits(new(Connections: 4, DefaultSiteConnections: 4, DefaultFileConnections: 4));
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+    var otherHost = Job("host-pressure-independent");
+    otherHost.Url = otherHost.Url.Replace("127.0.0.1", "localhost", StringComparison.Ordinal);
+    // Resolve localhost before the timed assertion so first-use DNS cannot consume the cooldown.
+    var warmup = Job("host-pressure-warmup");
+    warmup.Url = warmup.Url.Replace("127.0.0.1", "localhost", StringComparison.Ordinal);
+    await pressured.RunAsync(warmup, timeout.Token);
+    File.Delete(warmup.FinalPath);
+    var wave = Enumerable.Range(0, 4).Select(_ => Job("host-pressure")).ToArray();
+    var retriesReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    int retries = 0;
+    var downloads = wave.Select(job => pressured.RunAsync(job, timeout.Token, () =>
+    {
+        if (job.Status == "Yeniden denenecek" && Interlocked.Increment(ref retries) == wave.Length)
+            retriesReady.TrySetResult();
+    })).ToArray();
+    await retriesReady.Task.WaitAsync(timeout.Token);
+
+    var fresh = Job("host-pressure-follow");
+    var freshDownload = pressured.RunAsync(fresh, timeout.Token);
+    await pressured.RunAsync(otherHost, timeout.Token);
+    var otherHit = server.Hits.Single(hit => hit.Path == "/host-pressure-independent");
+    Check(otherHit.Time < server.PressureUntil, "Aynı sunucunun bekleme süresi diğer sunucuya uygulandı.");
+
+    await Task.WhenAll(downloads.Append(freshDownload));
+    foreach (var job in wave.Append(fresh).Append(otherHost))
+    {
+        EqualFile(job, server.Data);
+        File.Delete(job.FinalPath);
+    }
+    var retried = server.Hits.Where(hit => hit.Path == "/host-pressure").Skip(wave.Length).ToArray();
+    var freshHit = server.Hits.Single(hit => hit.Path == "/host-pressure-follow");
+    Check(retried.Length == wave.Length && retried.All(hit => hit.Time >= server.PressureUntil) &&
+        freshHit.Time >= server.PressureUntil && server.PressurePeak == 4,
+        "Ortak Retry-After beklemesi veya sağlıklı sunucunun bağlantı toparlanması başarısız.");
+    Console.WriteLine($"ÖLÇÜM Sunucu baskısı · toparlanma sonrası {server.PressurePeak} bağlantı · 429 ve 503 · ortak Retry-After uygulandı");
 });
 await Verify("Disk ön kontrolü desteklenmeyen büyük dosyayı yazmaz", async () =>
 {
@@ -355,35 +424,45 @@ await Verify("256 MiB dosya dört bağlantıyla uzun HTTP aralıkları kullanır
     var initial = Enumerable.Range(0, 4).Select(index => (Start: index * span, End: (index + 1) * span - 1));
     Check(requests.Length is >= 4 and <= 6 && requests.Take(4).OrderBy(range => range.Start).SequenceEqual(initial),
         "İlk dört aralık bağlantı sınırına göre planlanmadı veya gereksiz ek istek açıldı.");
+    Check(job.HttpRequestsSent == totalRequests && job.ActiveHttpRequests == 0 && job.Parts.Length == 64,
+        "HTTP sayaçları ile disk blokları ayrı hesaplanmadı.");
     Check(totalRequests == requests.Length + 2 && server.PeakParallel <= 4,
         "Hazırlık istekleri veya eşzamanlı bağlantılar beklenen sınırı aştı.");
     File.Delete(job.FinalPath);
 });
-await Verify("256 MiB dosyada duraklatma dört tamamlanan bloğu sonraki oturumda kullanır", async () =>
+await Verify("256 MiB dosya, ilk bayt yoklaması başarısızken kayıtlı bloklardan devam eder", async () =>
 {
     const string path = "/parallel-large-pause";
     const long block = 4L * 1024 * 1024;
     var job = Job("parallel-large-pause");
-    job.ConnectionLimit = 4;
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(40));
     using (var first = new DownloadEngine())
     {
         var transfer = first.RunAsync(job, stop.Token);
-        string folder = DownloadStorage.ChunkFolder(job);
-        while (!transfer.IsCompleted &&
-               (!Directory.Exists(folder) || Directory.EnumerateFiles(folder, "*.part").Take(4).Count() < 4))
+        while (!transfer.IsCompleted && job.Parts.Count(part => part.Status == "Hazır") < 16)
             await Task.Delay(20);
+        int active = job.ActiveHttpRequests;
+        long sent = job.HttpRequestsSent;
         stop.Cancel();
         try { await transfer; throw new Exception("Büyük dosya duraklamadan tamamlandı."); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Console.WriteLine($"ÖLÇÜM Duraklatma · {active} etkin bağlantı · {sent} toplam istek · {job.Parts.Length} disk bloğu");
+        Check(active == 16 && sent == 18 && job.Parts.Length == 64 && job.ActiveHttpRequests == 0,
+            "Etkin bağlantı, toplam istek veya disk blokları beklenen sayıda değil.");
     }
 
     var initial = DataRanges(path).ToArray();
     long saved = DownloadEngine.RestoreProgress(job);
-    Check(initial.Length == 4 && saved == 4 * block, "Her HTTP aralığının ilk doğrulanan bloğu saklanmadı.");
+    Check(File.Exists(job.PartPath) && File.Exists(DownloadStorage.BlockReceiptPath(job)) &&
+        !Directory.Exists(DownloadStorage.ChunkFolder(job)), "Duraklatılan aktarım tek veri dosyası kullanmadı.");
+    var expected = Enumerable.Range(0, 16).Select(index => (Start: index * 4 * block, End: (index + 1) * 4 * block - 1));
+    Check(initial.OrderBy(range => range.Start).SequenceEqual(expected) && saved == 16 * block,
+        "İlk aralıklar eşit planlanmadı veya doğrulanan bloklar saklanmadı.");
     int before = server.Hits.Count;
     server.ResumeLargeRequests();
-    var reopened = new DownloadJob { Id = job.Id, Url = job.Url, Folder = job.Folder, FileName = job.FileName, ConnectionLimit = 4 };
+    var reopened = JsonSerializer.Deserialize<DownloadJob>(JsonSerializer.Serialize(job))!;
+    Check(reopened.ActiveHttpRequests == 0 && reopened.HttpRequestsSent == job.HttpRequestsSent,
+        "Biriken istek sayısı oturumlar arasında taşınmadı.");
     using var replacement = new DownloadEngine();
     using var retryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
     await replacement.RunAsync(reopened, retryTimeout.Token);
@@ -391,11 +470,61 @@ await Verify("256 MiB dosyada duraklatma dört tamamlanan bloğu sonraki oturumd
     var resumed = DataRanges(path, before).ToArray();
     int resumedRequests = server.Hits.Skip(before).Count(hit => hit.Path == path);
     Console.WriteLine($"ÖLÇÜM Devam · {saved / 1048576} MiB korundu · {resumedRequests} toplam istek · {resumed.Length} veri aralığı");
-    Check(resumed.Length == 4 && resumedRequests == 5 &&
-        resumed.Sum(range => range.End - range.Start + 1) == server.Big.Length - saved &&
+    Check(resumed.Length is >= 16 and <= 24 && resumedRequests == resumed.Length &&
+        reopened.HttpRequestsSent == job.HttpRequestsSent + resumedRequests && reopened.ActiveHttpRequests == 0 &&
         !resumed.Any(request => initial.Any(range => request.Start < range.Start + block && request.End >= range.Start)),
         "Devam yalnızca eksik baytları istemedi.");
     File.Delete(reopened.FinalPath);
+});
+await Verify("256 MiB dosyada kopan aralığın eksik kısmı yeniden istenir, diğer aralıklar sürer", async () =>
+{
+    const string path = "/parallel-local-retry";
+    const long span = 64L * 1024 * 1024;
+    const long block = 4L * 1024 * 1024;
+    var job = Job(path.TrimStart('/'));
+    job.ConnectionLimit = 4;
+
+    int globalRetries = 0;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    await engine.RunAsync(job, timeout.Token, () =>
+    {
+        if (job.Status == "Yeniden denenecek") globalRetries++;
+    });
+    EqualFile(job, server.Big);
+    var hits = DataRanges(path).ToArray();
+    var initial = Enumerable.Range(0, 4)
+        .Select(index => (Start: index * span, End: (index + 1) * span - 1));
+    Check(hits.Length == 5 && hits.Take(4).OrderBy(hit => hit.Start).SequenceEqual(initial) &&
+        hits[4] == (block, span - 1) && globalRetries == 0 && job.HttpRequestsSent == 7,
+        "Sağlam aralıklar yeniden istendi veya kopan aralık son sağlam bloktan devam etmedi.");
+    Check(server.LocalPeersFinished == 3 && job.Received == job.Total && job.ActiveHttpRequests == 0,
+        "İlk üç bağlantı kesilmeden bitmedi veya ilerleme hatalı sayıldı.");
+    Console.WriteLine($"ÖLÇÜM Yerel kesinti · {server.LocalPeersFinished} sağlam bağlantı · {hits.Length} veri aralığı · {job.HttpRequestsSent} toplam istek");
+    File.Delete(job.FinalPath);
+});
+await Verify("Genel geçici HTTP hatasında bağlantı ve aralık boyutu azalır, sağlam blok korunur", async () =>
+{
+    const string path = "/parallel-retry";
+    const long firstBlock = 4 * 1024 * 1024;
+    var job = Job("parallel-retry");
+    job.ConnectionLimit = 4;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    long savedAtRetry = 0;
+    int hitsAtRetry = 0;
+    await engine.RunAsync(job, timeout.Token, () =>
+    {
+        if (job.Status != "Yeniden denenecek") return;
+        savedAtRetry = job.Received;
+        hitsAtRetry = server.Hits.Count;
+    });
+    EqualFile(job, server.Big);
+    var resumedRanges = DataRanges(path, hitsAtRetry).ToArray();
+    Check(savedAtRetry == firstBlock && server.RetryPeak == 2 && server.RetryProbes == 1 &&
+        resumedRanges.Length == 8 &&
+        resumedRanges.All(range => range.Start >= firstBlock && range.End - range.Start + 1 <= 32 * 1024 * 1024),
+        "Kesinti sonrası bağlantı ve aralık sınırları uygulanmadı veya sağlam blok tekrar istendi.");
+    Console.WriteLine($"ÖLÇÜM Kesinti · 4 → {server.RetryPeak} bağlantı · en fazla 32 MiB aralık · {savedAtRetry / 1048576} MiB korundu");
+    File.Delete(job.FinalPath);
 });
 await Verify("Boşalan bağlantı devam eden aralığın kalanını devralır", async () =>
 {
@@ -417,30 +546,29 @@ await Verify("Uzun aralığın sondan gelen sağlaması parçalar yayımlanmadan
     var bad = Job("parallel-trailer-bad");
     try { await engine.RunAsync(bad, CancellationToken.None); throw new Exception("Bozuk yanıt yayımlandı."); }
     catch (IOException ex) when (ex.Message.Contains("sağlama toplamı")) { }
-    Check(bad.FinalPath == "" && !File.Exists(DownloadStorage.ChunkPath(bad, 0)) &&
-        !File.Exists(DownloadStorage.ChunkPath(bad, 1)), "Bozuk aralığın blokları sağlam olarak işaretlendi.");
+    byte[] receipts = PositionedDownload.ReadReceipts(bad, 6);
+    Check(bad.FinalPath == "" && !PositionedDownload.HasReceipt(receipts, 0) &&
+        !PositionedDownload.HasReceipt(receipts, 1), "Bozuk aralığın blokları sağlam olarak işaretlendi.");
 });
 await Verify("Parçalı indirme yeniden açılınca bitmiş parçaları korur", async () =>
 {
     var j = Job("parallel-pause");
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var partial = engine.RunAsync(j, stop.Token);
-    while (!partial.IsCompleted && (!Directory.Exists(DownloadStorage.ChunkFolder(j)) ||
-           !Directory.EnumerateFiles(DownloadStorage.ChunkFolder(j), "*.part").Any()))
+    while (!partial.IsCompleted && !j.Parts.Any(part => part.Status == "Hazır"))
         await Task.Delay(10);
     stop.Cancel();
     try { await partial; throw new Exception("Parçalı indirme durmadı."); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-    var available = Directory.GetFiles(DownloadStorage.ChunkFolder(j), "*.part");
-    Check(available.Length is > 0 and < 6, "Duraklatmada beklenen bitmiş parçalar yok.");
-    var ranges = available.Select(file =>
+    var ranges = j.Parts.Where(part => part.Status == "Hazır").ToArray();
+    Check(ranges.Length is > 0 and < 6, "Duraklatmada beklenen bitmiş parçalar yok.");
+    // Leave data without a receipt, as if the process had stopped mid-block.
+    var unfinished = j.Parts.First(part => part.Status != "Hazır");
+    using (var file = File.OpenWrite(j.PartPath))
     {
-        long start = int.Parse(Path.GetFileNameWithoutExtension(file)) * 4L * 1024 * 1024;
-        return (Start: start, End: start + new FileInfo(file).Length - 1);
-    }).ToArray();
-    // Leave one unfinished checkpoint as if the previous process had stopped mid-block.
-    int unfinished = Enumerable.Range(0, 6).First(index => !File.Exists(DownloadStorage.ChunkPath(j, index)));
-    File.WriteAllBytes(DownloadStorage.ChunkPath(j, unfinished) + ".tmp", [1, 2, 3]);
+        file.Position = unfinished.Start;
+        file.Write([1, 2, 3]);
+    }
     int before = server.Hits.Count;
     var reopened = new DownloadJob { Id = j.Id, Url = j.Url, Folder = j.Folder, FileName = j.FileName };
     using var replacement = new DownloadEngine();
@@ -455,26 +583,49 @@ await Verify("Diskte değişmiş bir parça otomatik yeniden indirilir", async (
     var job = Job("parallel-corrupt");
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var partial = engine.RunAsync(job, stop.Token);
-    string? completedChunk = null;
-    while (!partial.IsCompleted && completedChunk is null)
-    {
-        var folder = DownloadStorage.ChunkFolder(job);
-        if (Directory.Exists(folder)) completedChunk = Directory.GetFiles(folder, "*.part").FirstOrDefault();
-        if (completedChunk is null) await Task.Delay(10);
-    }
+    while (!partial.IsCompleted && !job.Parts.Any(part => part.Status == "Hazır"))
+        await Task.Delay(10);
     stop.Cancel();
     try { await partial; throw new Exception("Parçalı indirme durmadı."); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-    Check(completedChunk is not null, "Değiştirilecek tamamlanmış parça bulunamadı.");
-    using (var file = File.OpenWrite(completedChunk!)) file.WriteByte(255);
-    long start = int.Parse(Path.GetFileNameWithoutExtension(completedChunk!)) * 4L * 1024 * 1024;
-    long end = start + new FileInfo(completedChunk!).Length - 1;
+    var completed = job.Parts.First(part => part.Status == "Hazır");
+    long start = completed.Start;
+    long end = completed.End;
+    using (var file = File.OpenWrite(job.PartPath))
+    {
+        file.Position = start;
+        file.WriteByte(255);
+    }
     int before = server.Hits.Count;
     using var replacement = new DownloadEngine();
     await replacement.RunAsync(job, CancellationToken.None);
     Check(DataRanges("/parallel-corrupt", before).Any(range => range.Start <= start && range.End >= end),
         "Değişmiş parça tekrar indirilmedi.");
     EqualFile(job, server.Large);
+});
+await Verify("Önceki sürümde kayıtlı ayrı bloklar yeniden indirilmeden tamamlanır", async () =>
+{
+    const string path = "/parallel-legacy-resume";
+    const int blockSize = 4 * 1024 * 1024;
+    var job = Job(path.TrimStart('/'));
+    Directory.CreateDirectory(DownloadStorage.ChunkFolder(job));
+    foreach (int index in new[] { 0, 2 })
+    {
+        byte[] block = server.Large[(index * blockSize)..((index + 1) * blockSize)];
+        string piece = DownloadStorage.ChunkPath(job, index);
+        File.WriteAllBytes(piece, block);
+        File.WriteAllBytes(piece + ".hash", SHA256.HashData(block));
+    }
+    string key = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(job.Url)));
+    File.WriteAllText(DownloadStorage.StatePath(job), JsonSerializer.Serialize(
+        new DownloadEngine.TransferState(key, key, "\"v1\"", server.Large.Length, 0, blockSize)));
+    Check(DownloadEngine.RestoreProgress(job) == 2L * blockSize, "Eski disk blokları tanınmadı.");
+    await engine.RunAsync(job, CancellationToken.None);
+    EqualFile(job, server.Large);
+    Check(DataRanges(path).All(range => range.Start >= blockSize &&
+        (range.End < 2L * blockSize || range.Start >= 3L * blockSize)) &&
+        !Directory.Exists(DownloadStorage.ChunkFolder(job)), "Eski disk blokları yeniden istendi veya temizlenmedi.");
+    File.Delete(job.FinalPath);
 });
 await Verify("Sunucu parça isteklerini reddederse tek bağlantıya dönülür", async () =>
 {
@@ -671,6 +822,44 @@ await Verify("Bağlantı yenilemede SHA eşleşirse kayıtlı baytlar korunur", 
     EqualFile(job, server.Data);
     Check(server.Hits.Any(hit => hit.Path == "/refresh-new" && hit.Range == $"bytes={progress}-"), "Yeni adresle ilerleme yeniden kullanılmadı.");
 });
+await Verify("HTTP 410 sonrası aynı imzalı kaynağın yeni adresi kayıtlı bloklarla devam eder", async () =>
+{
+    const string route = "/parallel-renew-token";
+    var job = Job(route.TrimStart('/') + "?token=old");
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var transfer = engine.RunAsync(job, stop.Token);
+    while (!transfer.IsCompleted && !job.Parts.Any(part => part.Status == "Hazır"))
+        await Task.Delay(10);
+    stop.Cancel();
+    try { await transfer; throw new Exception("İlk indirme duraklatılmadı."); }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+
+    long progress = DownloadEngine.RestoreProgress(job);
+    Check(progress >= 4 * 1024 * 1024, "Yenilemeden önce doğrulanmış disk bloğu yok.");
+    var saved = job.Parts.Where(part => part.Received > 0).ToArray();
+    server.ExpireRenewLink();
+    try { await engine.RunAsync(job, CancellationToken.None); throw new Exception("Süresi dolan bağlantı kabul edildi."); }
+    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Gone) { }
+    Check(DownloadEngine.RestoreProgress(job) == progress, "HTTP 410 kaydedilmiş parçaları kaybetti.");
+
+    string fresh = server.Url + route.TrimStart('/') + "?token=new";
+    string different = server.Url + route.TrimStart('/') + "?token=different";
+    const string referer = "http://player.example.test/video";
+    var mismatch = await engine.InspectReplacementAsync(job, different, "", CancellationToken.None, referer);
+    Check(!mismatch.CanPreserve && DownloadEngine.RestoreProgress(job) == progress,
+        "Aynı ETag ve boyutla farklı içerik kabul edildi veya eski bloklar silindi.");
+
+    var replacement = await engine.InspectReplacementAsync(job, fresh, "", CancellationToken.None, referer);
+    Check(replacement.PreservesProgress, "Aynı videonun yenilenen adresi tanınmadı.");
+    DownloadEngine.ApplyReplacement(job, replacement);
+    Check(job.Referer == referer && DownloadEngine.RestoreProgress(job) == progress,
+        "Yeni adres veya tarayıcı yönlendiren sayfası mevcut aktarıma uygulanmadı.");
+    int before = server.Hits.Count;
+    await engine.RunAsync(job, CancellationToken.None);
+    EqualFile(job, server.Large);
+    Check(!DataRanges(route, before).Any(range => saved.Any(block => range.Start <= block.End && range.End >= block.Start)),
+        "Yenilemeden sonra mevcut disk blokları tekrar istendi.");
+});
 await Verify("Uygulama/site/dosya bağlantı limitleri kapalı yuvayı bekletir", async () =>
 {
     var limits = new TransferLimits();
@@ -694,19 +883,69 @@ await Verify("Uygulama/site/dosya bağlantı limitleri kapalı yuvayı bekletir"
     using var nextSite = await sameSite;
     using var nextFile = await sameFile;
 });
-await Verify("HTTP dosya ve site sınırı 32 eşzamanlı bağlantıya izin verir", async () =>
+await Verify("Sunucu sınırı sağlıklı yanıtlarla 2'den 8'e kademeli döner", async () =>
+{
+    const string host = "pressured.test";
+    var clock = new TransferTestClock();
+    var limits = new TransferLimits(clock);
+    limits.Configure(new(Connections: 8, DefaultSiteConnections: 8, DefaultFileConnections: 8));
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var job = Job("site-capacity-check");
+    using (var first = await limits.AcquireAsync(host, job, stop.Token))
+    using (var second = await limits.AcquireAsync(host, job, stop.Token))
+    using (var third = await limits.AcquireAsync(host, job, stop.Token))
+    using (var fourth = await limits.AcquireAsync(host, job, stop.Token))
+    {
+        clock.Advance(1);
+        limits.ObserveResponse(first, HttpStatusCode.TooManyRequests, TimeSpan.Zero);
+        Check(limits.WorkerCapacity(job, host) == 8, "Tek bir 429 bağlantı sınırını düşürdü.");
+        limits.ObserveResponse(second, HttpStatusCode.OK, null);
+        limits.ObserveResponse(third, HttpStatusCode.ServiceUnavailable, TimeSpan.Zero);
+        Check(limits.WorkerCapacity(job, host) == 2, "Eski bir başarılı yanıt ardışık baskıyı sildi.");
+        limits.ObserveResponse(fourth, HttpStatusCode.TooManyRequests, TimeSpan.Zero);
+        Check(limits.WorkerCapacity(job, host) == 2 && limits.WorkerCapacity(job, "other.test") == 8,
+            "Eski dalga yeni sınırı tekrar düşürdü veya diğer alan adı etkilendi.");
+    }
+
+    clock.Advance(0.1);
+    for (int capacity = 2; capacity <= 8; capacity++)
+    {
+        Check(limits.WorkerCapacity(job, host) == capacity, "Kapasite sırası korunmadı.");
+        var wave = new List<TransferLimits.Lease>();
+        try
+        {
+            for (int slot = 0; slot < capacity; slot++)
+                wave.Add(await limits.AcquireAsync(host, job, stop.Token));
+
+            foreach (var lease in wave.AsEnumerable().Reverse())
+                limits.ObserveResponse(lease, HttpStatusCode.PartialContent, null);
+            Check(limits.WorkerCapacity(job, host) == Math.Min(8, capacity + 1),
+                "Sağlıklı yanıtlarla kapasite yalnızca bir basamak artmalıdır.");
+        }
+        finally
+        {
+            foreach (var lease in wave) lease.Dispose();
+        }
+    }
+    limits.Configure(new(Connections: 8, DefaultSiteConnections: 2, DefaultFileConnections: 4));
+    Check(limits.WorkerCapacity(job, host) == 2, "Öğrenilen sınır kullanıcının site sınırını aştı.");
+});
+await Verify("HTTP dosya ayarı varsayılan 16 ve üst sınır 64 bağlantıyı destekler", async () =>
 {
     var limits = new TransferLimits();
-    limits.Configure(new(Connections: 32, DefaultSiteConnections: 32, DefaultFileConnections: 32));
-    var job = Job("concurrent-32");
+    Check(new NetworkSettings().DefaultFileConnections == 16 &&
+        NetworkSettings.FileConnectionChoices.SequenceEqual(new[] { 1, 2, 4, 8, 16, 32, 64 }),
+        "Dosya bağlantı seçenekleri veya varsayılan değer yanlış.");
+    limits.Configure(new(Connections: 64, DefaultSiteConnections: 64, DefaultFileConnections: 64));
+    var job = Job("concurrent-64");
     using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
     var leases = new List<IDisposable>();
     try
     {
-        for (int connection = 0; connection < 32; connection++)
+        for (int connection = 0; connection < 64; connection++)
             leases.Add(await limits.AcquireAsync("capacity.test", job, stop.Token));
         var next = limits.AcquireAsync("capacity.test", job, stop.Token);
-        Check(!next.IsCompleted, "33. bağlantı sınırı aştı.");
+        Check(!next.IsCompleted, "65. bağlantı sınırı aştı.");
         leases[0].Dispose();
         using var replacement = await next;
     }
@@ -722,7 +961,8 @@ await Verify("Tek dosya sınırı 1 ise yeni indirmede paralel aralık açılmaz
     await engine.RunAsync(job, CancellationToken.None);
     EqualFile(job, server.Large);
     var hits = server.Hits.Where(hit => hit.Path == "/parallel-one").ToArray();
-    Check(hits.Length == 1 && hits[0].Range == "", "Tek bağlantı ayarı aralık istekleri açtı.");
+    Check(hits.Length == 1 && hits[0].Range == "" && job.HttpRequestsSent == 1 &&
+        job.ActiveHttpRequests == 0 && job.Parts.Length == 0, "Tek bağlantı ayarı aralık istekleri açtı.");
 });
 await Verify("Site sınırı 1 ise büyük dosya tek istekle alınır", async () =>
 {
@@ -836,11 +1076,35 @@ sealed class TestServer : IAsyncDisposable
     public ConcurrentQueue<(string Path, string Range, string Validator, DateTimeOffset Time)> Hits { get; } = new();
     private readonly ConcurrentDictionary<string, int> requests = new();
     private readonly object parallelGate = new();
+    private readonly TaskCompletionSource pressureWaveOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int pressureActive;
+    private DateTimeOffset pressureUntil;
+    public int PressurePeak { get; private set; }
+    public DateTimeOffset PressureUntil { get { lock (parallelGate) return pressureUntil; } }
     private readonly TaskCompletionSource donorHeadersSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource donatedRangeRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource resumeLargeRequests = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public void ResumeLargeRequests() => resumeLargeRequests.TrySetResult();
     private int activeParallel;
+    private int retryInitialRanges;
+    private int retryProbes;
+    private int retryActive;
+    private volatile bool retryBodyDropped;
+    private int retryBackoffSent;
+    private int localInitialRanges;
+    private int localPeersFinished;
+    private const int LocalRangeSize = 64 * 1024 * 1024;
+    private const int LocalFirstBlock = 4 * 1024 * 1024;
+    private readonly TaskCompletionSource localRangesOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource localRetryStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource localPeerFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int LocalPeersFinished => Volatile.Read(ref localPeersFinished);
+    private readonly TaskCompletionSource initialRetryRangesOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource retryResumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int RetryProbes => Volatile.Read(ref retryProbes);
+    public int RetryPeak { get; private set; }
+    private volatile bool renewLinkExpired;
+    public void ExpireRenewLink() => renewLinkExpired = true;
     public int PeakParallel { get; private set; }
     public bool RangeWasDonated { get; private set; }
     public string Url { get; }
@@ -868,9 +1132,29 @@ sealed class TestServer : IAsyncDisposable
             while (await reader.ReadLineAsync() is { Length: > 0 } line)
             { int colon = line.IndexOf(':'); if (colon > 0) headers[line[..colon]] = line[(colon + 1)..].Trim(); }
             headers.TryGetValue("Range", out var range); headers.TryGetValue("If-Range", out var validator);
+            string address = path;
             path = path.Split('?')[0];
+            bool signedRenew = path == "/parallel-renew-token";
+            bool signedOld = signedRenew && address.EndsWith("?token=old", StringComparison.Ordinal);
             Hits.Enqueue((path, range ?? "", validator ?? "", DateTimeOffset.UtcNow));
             int requestNumber = requests.AddOrUpdate(path, 1, (_, previous) => previous + 1);
+            if (path == "/host-pressure" && requestNumber <= 4)
+            {
+                if (requestNumber == 4) pressureWaveOpen.TrySetResult();
+                await pressureWaveOpen.Task.WaitAsync(stop.Token);
+                var now = DateTimeOffset.UtcNow;
+                var date = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds() + 3);
+                bool sendDate = requestNumber % 2 == 0;
+                string status = sendDate ? "503 Service Unavailable" : "429 Too Many Requests";
+                string retryAfter = sendDate ? date.ToString("R") : "1";
+                lock (parallelGate)
+                {
+                    var until = sendDate ? date : now.AddSeconds(1);
+                    if (until > pressureUntil) pressureUntil = until;
+                }
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nRetry-After: {retryAfter}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"), stop.Token);
+                return;
+            }
             if (path == "/missing" || path == "/retry-pause" || path == "/busy" && requestNumber == 1)
             {
                 string error = path switch
@@ -883,10 +1167,22 @@ sealed class TestServer : IAsyncDisposable
                 return;
             }
 
+            if (path == "/parallel-large-pause" && range == "bytes=0-0" && resumeLargeRequests.Task.IsCompleted)
+            {
+                await stream.WriteAsync("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
+                return;
+            }
+            if (signedOld && renewLinkExpired)
+            {
+                await stream.WriteAsync("HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
+                return;
+            }
+            bool differentSignedContent = signedRenew && address.EndsWith("?token=different", StringComparison.Ordinal);
             bool replaced = path == "/parallel-changed" && requestNumber > 2;
             string etag = path == "/changed" || replaced ? "\"v2\"" : "\"v1\"";
-            byte[] data = path is "/parallel-large" or "/parallel-large-pause" ? Big :
-                replaced ? Replacement : path.StartsWith("/parallel") ? Large : path.StartsWith("/rate-") ? Data[..262144] : Data;
+            byte[] data = path is "/parallel-large" or "/parallel-large-pause" or "/parallel-retry" or "/parallel-local-retry" ? Big :
+                replaced || differentSignedContent ? Replacement : path.StartsWith("/parallel") ? Large :
+                path.StartsWith("/rate-") ? Data[..262144] : Data;
             int offset = 0;
             int final = data.Length - 1;
             bool partial = path is not ("/ignore" or "/changed" or "/noetag" or "/parallel-fallback") && range != null && validator == etag;
@@ -895,6 +1191,41 @@ sealed class TestServer : IAsyncDisposable
                 string[] bounds = range!["bytes=".Length..].Split('-');
                 offset = int.Parse(bounds[0]);
                 if (bounds[1].Length > 0) final = int.Parse(bounds[1]);
+            }
+            bool retryFixture = path == "/parallel-retry" && partial;
+            if (retryFixture && final == offset) Interlocked.Increment(ref retryProbes);
+            bool retryDataRange = retryFixture && final > offset;
+            if (retryDataRange && retryBodyDropped && Interlocked.CompareExchange(ref retryBackoffSent, 1, 0) == 0)
+            {
+                await stream.WriteAsync("HTTP/1.1 502 Bad Gateway\r\nRetry-After: 0\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
+                return;
+            }
+            bool retryFailureRound = retryDataRange && !retryBodyDropped;
+            if (retryFailureRound && Interlocked.Increment(ref retryInitialRanges) == 4)
+                initialRetryRangesOpen.TrySetResult();
+            bool trackRetryRange = retryDataRange && !retryFailureRound;
+            if (trackRetryRange)
+            {
+                retryResumed.TrySetResult();
+                lock (parallelGate) RetryPeak = Math.Max(RetryPeak, ++retryActive);
+            }
+            if (retryFailureRound && offset != 0)
+            {
+                await retryResumed.Task.WaitAsync(stop.Token);
+                return;
+            }
+
+            bool localRange = path == "/parallel-local-retry" && partial && final > offset;
+            bool localFirst = localRange && offset == 0;
+            bool localPeer = localRange && offset >= LocalRangeSize && offset % LocalRangeSize == 0;
+            bool localRetry = localRange && offset == LocalFirstBlock;
+            if ((localFirst || localPeer) && Interlocked.Increment(ref localInitialRanges) == 4)
+                localRangesOpen.TrySetResult();
+
+            bool trackPressure = path is "/host-pressure" or "/host-pressure-follow";
+            if (trackPressure)
+            {
+                lock (parallelGate) PressurePeak = Math.Max(PressurePeak, ++pressureActive);
             }
             bool countParallel = path is "/parallel" or "/parallel-large" && partial && final > offset;
             bool pauseLarge = path == "/parallel-large-pause" && partial && final > offset &&
@@ -925,10 +1256,32 @@ sealed class TestServer : IAsyncDisposable
                     string header = path == "/range-digest-bad" ? "Content-Digest" : "Repr-Digest";
                     response += $"{header}: sha-256=:{Convert.ToBase64String(hash)}:\r\n";
                 }
+                if (localPeer)
+                {
+                    // A digest keeps each healthy peer on its original response for this test.
+                    byte[] hash = SHA256.HashData(data.AsSpan(offset, final - offset + 1));
+                    response += $"Content-Digest: sha-256=:{Convert.ToBase64String(hash)}:\r\n";
+                }
                 response += "\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(response), stop.Token);
                 if (path == "/oversized" || method == "HEAD") return;
                 int end = final + 1;
+                if (retryFailureRound)
+                {
+                    await initialRetryRangesOpen.Task.WaitAsync(stop.Token);
+                    end = 4 * 1024 * 1024;
+                }
+                if (localFirst)
+                {
+                    await localRangesOpen.Task.WaitAsync(stop.Token);
+                    end = LocalFirstBlock + 32768;
+                }
+                if (localRetry)
+                {
+                    localRetryStarted.TrySetResult();
+                    await localPeerFinished.Task.WaitAsync(stop.Token);
+                }
+                if (trackRetryRange) await Task.Delay(50, stop.Token);
                 if (pauseLarge) end = Math.Min(offset + 4 * 1024 * 1024, end);
                 if (path == "/truncated" || path == "/drop-once" && requestNumber == 1) end = Math.Min(offset + 32000, end);
                 if (rebalance && offset == 0)
@@ -941,17 +1294,26 @@ sealed class TestServer : IAsyncDisposable
                     donatedRangeRequested.TrySetResult();
                 else if (rebalance)
                     await donorHeadersSent.Task.WaitAsync(stop.Token);
-                else if (path is "/parallel-pause" or "/parallel-corrupt" && partial && offset != 8 * 1024 * 1024 && end - offset > 1)
+                else if ((path is "/parallel-pause" or "/parallel-corrupt" || signedOld) && partial &&
+                    offset != 8 * 1024 * 1024 && end - offset > 1)
                     await Task.Delay(600, stop.Token);
                 else if (countParallel) await Task.Delay(40, stop.Token);
+                if (trackPressure) await Task.Delay(120, stop.Token);
                 for (int at = offset; at < end; at += 16384)
                 {
                     int size = Math.Min(16384, end - at);
                     if (trailer) await stream.WriteAsync(Encoding.ASCII.GetBytes($"{size:x}\r\n"), stop.Token);
                     await stream.WriteAsync(data.AsMemory(at, size), stop.Token);
                     if (trailer) await stream.WriteAsync("\r\n"u8.ToArray(), stop.Token);
+                    if (localPeer && at == offset) await localRetryStarted.Task.WaitAsync(stop.Token);
                     if (path is "/slow" or "/crash" or "/refresh-old") await Task.Delay(5, stop.Token);
                 }
+                if (localPeer)
+                {
+                    Interlocked.Increment(ref localPeersFinished);
+                    localPeerFinished.TrySetResult();
+                }
+                if (retryFailureRound) retryBodyDropped = true;
                 if (pauseLarge) await resumeLargeRequests.Task.WaitAsync(stop.Token);
                 if (trailer)
                 {
@@ -962,6 +1324,14 @@ sealed class TestServer : IAsyncDisposable
             }
             finally
             {
+                if (trackPressure)
+                {
+                    lock (parallelGate) pressureActive--;
+                }
+                if (trackRetryRange)
+                {
+                    lock (parallelGate) retryActive--;
+                }
                 if (countParallel)
                 {
                     lock (parallelGate)

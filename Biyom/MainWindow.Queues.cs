@@ -197,13 +197,14 @@ public partial class MainWindow
         if (!result.Ok && !closing) MessageBox.Show(this, result.Message, T("Bağlantıyı yenile"));
     }
 
-    private async Task<Biyom.Bridge.BridgeReply> RenewAsync(DownloadJob job, string url, string cookie, CancellationToken token, string? sourcePage = null)
+    private async Task<Biyom.Bridge.BridgeReply> RenewAsync(DownloadJob job, string url, string cookie, CancellationToken token,
+        string? sourcePage = null, string referer = "")
     {
         if (!CanRenew(job)) return new(false, "Bağlantısı yenilenecek indirmeyi duraklatın.");
         renewing.Add(job.Id);
         try
         {
-            var replacement = await engine.InspectReplacementAsync(job, url, cookie, token);
+            var replacement = await engine.InspectReplacementAsync(job, url, cookie, token, referer);
             if (closing || token.IsCancellationRequested) return new(false, "Bağlantı yenileme iptal edildi.");
             BringToFront();
             if (!replacement.CanPreserve &&

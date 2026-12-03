@@ -65,6 +65,22 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public bool HighPriority { get; set; }
     public int ConnectionLimit { get; set; }
     public int SpeedLimitKiB { get; set; }
+    private long httpRequestsSent;
+    private int activeHttpRequests;
+    public long HttpRequestsSent
+    {
+        get => Interlocked.Read(ref httpRequestsSent);
+        set => Interlocked.Exchange(ref httpRequestsSent, value);
+    }
+    [JsonIgnore] internal int ActiveHttpRequests => Volatile.Read(ref activeHttpRequests);
+
+    internal void StartHttpRequest()
+    {
+        Interlocked.Increment(ref httpRequestsSent);
+        Interlocked.Increment(ref activeHttpRequests);
+    }
+
+    internal void EndHttpRequest() => Interlocked.Decrement(ref activeHttpRequests);
     [JsonIgnore] public string QueueText => HighPriority ? QueueName + " · Yüksek öncelik" : QueueName;
     [JsonIgnore] public string Cookie { get; set; } = "";
     [JsonIgnore] public string Referer { get; set; } = "";
@@ -208,7 +224,7 @@ public sealed partial class DownloadEngine : IDisposable
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.None,
         ConnectTimeout = TimeSpan.FromSeconds(25),
-        MaxConnectionsPerServer = 32,
+        MaxConnectionsPerServer = NetworkSettings.MaxConnections,
         UseCookies = false
     };
     internal void ConfigureLimits(NetworkSettings settings) => limits.Configure(settings);
@@ -217,12 +233,19 @@ public sealed partial class DownloadEngine : IDisposable
     internal sealed record FileDigest(string Algorithm, string Value);
     internal sealed record TransferState(string SourceKey, string ResponseKey, string? Tag, long? Total,
         long Committed, long ChunkSize = 0, FileDigest[]? Digests = null,
-        string? Destination = null, string? PublishedHash = null, bool Ready = false);
+        string? Destination = null, string? PublishedHash = null, bool Ready = false, bool Positioned = false);
 
-    private sealed class TemporaryFailure(string message, TimeSpan? retryAfter = null, Exception? inner = null)
-        : IOException(message, inner)
+    internal enum FailurePhase { Request, RequestTimeout, HttpStatus, BodyRead, BodyTimeout, BodyEnded }
+
+    internal sealed class TemporaryFailure(string message, TimeSpan? retryAfter = null, Exception? inner = null,
+        FailurePhase? phase = null) : IOException(message, inner)
     {
-        public TimeSpan? RetryAfter { get; } = retryAfter;
+        internal TimeSpan? RetryAfter { get; } = retryAfter;
+        internal FailurePhase? Phase { get; } = phase;
+        internal bool IsServerOverload => (InnerException as HttpRequestException)?.StatusCode is
+            HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable;
+        internal int? RangeCapacity { get; set; }
+        internal bool DuringRangeProbe { get; set; }
     }
 
     private sealed class RangeRejected : IOException;
@@ -239,6 +262,7 @@ public sealed partial class DownloadEngine : IDisposable
         }
         var progress = new TransferProgress(job);
         bool allowParallel = true;
+        int? retryConnections = null;
         for (int attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -250,7 +274,7 @@ public sealed partial class DownloadEngine : IDisposable
                 {
                     try
                     {
-                        await DownloadParallelAsync(job, state, progress, token, checkpoint);
+                        await DownloadParallelAsync(job, state, progress, retryConnections, token, checkpoint);
                         return;
                     }
                     catch (RangeRejected)
@@ -261,7 +285,7 @@ public sealed partial class DownloadEngine : IDisposable
                     }
                 }
 
-                await DownloadSingleAsync(job, progress, allowParallel, token, checkpoint);
+                await DownloadSingleAsync(job, progress, allowParallel, retryConnections, token, checkpoint);
                 return;
             }
             catch (RangeRejected) when (allowParallel)
@@ -276,6 +300,11 @@ public sealed partial class DownloadEngine : IDisposable
                 TimeSpan delay = ex.RetryAfter ?? TimeSpan.FromSeconds(1 << attempt);
                 if (delay > TimeSpan.FromMinutes(5))
                     throw new IOException("Sunucu uzun bir bekleme süresi istedi. Daha sonra Devam Et ile yeniden deneyin.", ex);
+                // The host limiter handles 429/503 backoff and raises capacity on recovery.
+                if (ex.IsServerOverload)
+                    retryConnections = null;
+                else if (ex.RangeCapacity is int capacity)
+                    retryConnections = attempt == 2 ? 1 : Math.Max(1, capacity / 2);
                 job.StopSpeedMeasurement();
                 job.Status = "Yeniden denenecek";
                 job.Error = $"Geçici indirme hatası. {Math.Ceiling(delay.TotalSeconds)} sn sonra deneme {attempt + 1}/3.";
@@ -291,7 +320,7 @@ public sealed partial class DownloadEngine : IDisposable
     }
 
     private async Task DownloadSingleAsync(DownloadJob job, TransferProgress progress, bool allowParallel,
-        CancellationToken token, Action? checkpoint)
+        int? retryConnections, CancellationToken token, Action? checkpoint)
     {
         TransferState? saved = LoadTransfer(job);
         long offset = File.Exists(job.PartPath) ? new FileInfo(job.PartPath).Length : 0;
@@ -300,7 +329,7 @@ public sealed partial class DownloadEngine : IDisposable
             // A crash can leave bytes past the last durable checkpoint.
             offset = saved.ChunkSize == 0 && saved.Committed <= offset ? saved.Committed : 0;
         }
-        else if (File.Exists(DownloadStorage.StatePath(job)))
+        else if (File.Exists(DownloadStorage.StatePath(job)) || File.Exists(DownloadStorage.BlockReceiptPath(job)))
         {
             offset = 0;
         }
@@ -322,7 +351,7 @@ public sealed partial class DownloadEngine : IDisposable
             DownloadStorage.RemoveParts(job);
             job.ETag = null;
             job.Total = null;
-            await DownloadSingleAsync(job, progress, allowParallel, token, checkpoint);
+            await DownloadSingleAsync(job, progress, allowParallel, retryConnections, token, checkpoint);
             return;
         }
 
@@ -347,14 +376,14 @@ public sealed partial class DownloadEngine : IDisposable
             var tag = StrongTag(response.Headers.ETag?.ToString());
             long? total = response.Content.Headers.ContentLength;
             state = new(UrlKey(job.Url), responseKey, tag, total, 0, Digests: ReadDigests(response, full: true));
-            if (allowParallel && limits.WorkerCapacity(job, HostKey(responseUri)) > 1 && !resume && offset == 0 && tag is not null &&
+            if (allowParallel && limits.WorkerCapacity(job, HostKey(responseUri), includeLearnedLimit: false) > 1 && !resume && offset == 0 && tag is not null &&
                 total is >= ParallelThreshold and <= long.MaxValue / 2 &&
-                DownloadStorage.HasSpace(job.Folder, total.Value * 2))
+                DownloadStorage.HasSpace(job.Folder, total.Value))
             {
                 long chunkSize = Math.Max(4L * 1024 * 1024, (total!.Value - 1) / 4096 + 1);
                 response.Dispose();
                 DownloadStorage.RemoveParts(job);
-                await DownloadParallelAsync(job, state with { ChunkSize = chunkSize }, progress, token, checkpoint);
+                await DownloadParallelAsync(job, state with { ChunkSize = chunkSize, Positioned = true }, progress, retryConnections, token, checkpoint);
                 return;
             }
             offset = 0;
@@ -428,14 +457,15 @@ public sealed partial class DownloadEngine : IDisposable
     }
 
     private async Task<HttpResponseMessage> RequestAsync(string url, long? from, long? to, string? tag,
-        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, IDisposable? initialLease = null, Func<Uri, Uri?>? streamReferer = null, bool revalidate = false)
+        CancellationToken token, string cookie = "", HttpMethod? method = null, DownloadJob? job = null, TransferLimits.Lease? initialLease = null, Func<Uri, Uri?>? streamReferer = null, bool revalidate = false)
     {
         var uri = new Uri(url);
         for (int hop = 0; hop <= 12; hop++)
         {
             string host = HostKey(uri);
-            IDisposable lease = hop == 0 && initialLease is not null ? initialLease : await limits.AcquireAsync(host, job, token);
+            var lease = hop == 0 && initialLease is not null ? initialLease : await limits.AcquireAsync(host, job, token);
             HttpResponseMessage? response = null;
+            DownloadJob? tracked = null;
             try
             {
                 using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
@@ -459,10 +489,17 @@ public sealed partial class DownloadEngine : IDisposable
                 }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(NetworkTimeout);
+                if (job is { UsesMediaTool: false, IsBrowserImage: false })
+                {
+                    tracked = job;
+                    tracked.StartHttpRequest();
+                }
                 response = await sender.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                limits.ObserveResponse(lease, response.StatusCode, RetryDelay(response));
                 if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location is not { } location)
                 {
-                    var result = new LeasedResponse(response, lease);
+                    var result = new LeasedResponse(response, lease, tracked);
+                    tracked = null;
                     response = null;
                     lease = null!;
                     return result;
@@ -475,14 +512,18 @@ public sealed partial class DownloadEngine : IDisposable
                 uri = redirect;
             }
             catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
-            { throw new TemporaryFailure("Sunucu yanıt vermedi.", inner: ex); }
+            { throw new TemporaryFailure("Sunucu yanıt vermedi.", inner: ex, phase: FailurePhase.RequestTimeout); }
             catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.NameResolutionError or
                 HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded or HttpRequestError.Unknown)
-            { throw new TemporaryFailure("Sunucuya bağlanılamadı.", inner: ex); }
+            { throw new TemporaryFailure("Sunucuya bağlanılamadı.", inner: ex, phase: FailurePhase.Request); }
             finally
             {
-                response?.Dispose();
-                lease?.Dispose();
+                try { response?.Dispose(); }
+                finally
+                {
+                    tracked?.EndHttpRequest();
+                    lease?.Dispose();
+                }
             }
         }
         throw new IOException("İndirme bağlantısı çok fazla kez yönlendirildi.");
@@ -495,10 +536,13 @@ public sealed partial class DownloadEngine : IDisposable
         private readonly HttpResponseMessage original;
         private readonly IDisposable lease;
 
-        public LeasedResponse(HttpResponseMessage response, IDisposable lease) : base(response.StatusCode)
+        private DownloadJob? tracked;
+
+        public LeasedResponse(HttpResponseMessage response, IDisposable lease, DownloadJob? tracked) : base(response.StatusCode)
         {
             original = response;
             this.lease = lease;
+            this.tracked = tracked;
             RequestMessage = response.RequestMessage;
             Version = response.Version;
             Content = response.Content;
@@ -514,18 +558,30 @@ public sealed partial class DownloadEngine : IDisposable
                 if (disposing) original.Dispose();
                 base.Dispose(disposing);
             }
-            finally { if (disposing) lease.Dispose(); }
+            finally
+            {
+                if (disposing)
+                {
+                    Interlocked.Exchange(ref tracked, null)?.EndHttpRequest();
+                    lease.Dispose();
+                }
+            }
         }
     }
+    private static TimeSpan? RetryDelay(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var delay = header?.Delta ?? (header?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+        return delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
+    }
+
     private static void EnsureSuccess(HttpResponseMessage response)
     {
         int status = (int)response.StatusCode;
         if (status is 408 or 429 or 500 or 502 or 503 or 504)
         {
-            var header = response.Headers.RetryAfter;
-            var wait = header?.Delta ?? (header?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
-            throw new TemporaryFailure($"Geçici HTTP hatası: {status}.", wait < TimeSpan.Zero ? TimeSpan.Zero : wait,
-                new HttpRequestException(null, null, response.StatusCode));
+            throw new TemporaryFailure($"Geçici HTTP hatası: {status}.", RetryDelay(response),
+                new HttpRequestException(null, null, response.StatusCode), FailurePhase.HttpStatus);
         }
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"Sunucu HTTP {status} yanıtı verdi.", null, response.StatusCode);
@@ -584,7 +640,7 @@ public sealed partial class DownloadEngine : IDisposable
             onWrite(buffer, count);
         }
         if (expected.HasValue && remaining != 0)
-            throw new TemporaryFailure("Bağlantı dosya tamamlanmadan kapandı.");
+            throw new TemporaryFailure("Bağlantı dosya tamamlanmadan kapandı.", phase: FailurePhase.BodyEnded);
     }
 
     private static async ValueTask<int> ReadResponseAsync(Stream source, Memory<byte> buffer, CancellationToken token)
@@ -594,7 +650,8 @@ public sealed partial class DownloadEngine : IDisposable
         try { return await source.ReadAsync(buffer, idle.Token); }
         catch (Exception ex) when (!token.IsCancellationRequested && ex is OperationCanceledException or IOException or HttpRequestException)
         {
-            throw new TemporaryFailure("Sunucu veri göndermeyi durdurdu.", inner: ex);
+            throw new TemporaryFailure("Sunucu veri göndermeyi durdurdu.", inner: ex,
+                phase: ex is OperationCanceledException ? FailurePhase.BodyTimeout : FailurePhase.BodyRead);
         }
     }
 
