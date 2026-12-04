@@ -54,6 +54,7 @@ public partial class ProgressWindow : Window
         if (job.UsesMediaTool) UpdateMediaRows();
         else UpdateHttpRows();
         if (Details.Visibility == Visibility.Visible) UpdatePartMap(running);
+        if (DeveloperDetails.Visibility == Visibility.Visible) UpdateDeveloperDetails();
         lastStatus = job.Status;
     }
 
@@ -90,13 +91,8 @@ public partial class ProgressWindow : Window
 
     private void UpdateHttpRows()
     {
-        HttpStatistics.Visibility = job.IsBrowserImage ? Visibility.Collapsed : Visibility.Visible;
-        ActiveHttpConnections.Text = F("{0:N0}", job.ActiveHttpRequests);
-        HttpRequestCount.Text = F("{0:N0}", job.HttpRequestsSent);
         var parts = job.Parts.ToArray();
         if (lastStatus == job.Status && snapshot.SequenceEqual(parts)) return;
-        DiskBlockCount.Text = parts.Length == 0 ? "—" :
-            F("{0:N0} / {1:N0} hazır", parts.Count(part => part.Status == "Hazır"), parts.Length);
         snapshot = parts;
         bool stopped = job.Status is "Duraklatıldı" or "Hata";
         PartSummary.Text = parts.Length == 0 && !job.IsBrowserImage ? T("Parçalı indirmelerde disk blokları burada görünür.") : "";
@@ -143,6 +139,24 @@ public partial class ProgressWindow : Window
         Details.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Content = show ? T("Ayrıntıları Gizle") : T("Ayrıntıları Göster");
         if (show) UpdatePartMap(isActive());
+    }
+
+    private void UpdateDeveloperDetails()
+    {
+        bool tracksHttp = !job.UsesMediaTool && !job.IsBrowserImage;
+        ActiveHttpConnections.Text = tracksHttp ? F("{0:N0}", job.ActiveHttpRequests) : "—";
+        HttpRequestCount.Text = tracksHttp ? F("{0:N0}", job.HttpRequestsSent) : "—";
+        DiskBlockCount.Text = tracksHttp && snapshot.Length > 0
+            ? F("{0:N0} / {1:N0} hazır", snapshot.Count(part => part.Status == "Hazır"), snapshot.Length)
+            : "—";
+        TransferProvider.Text = job.TransferEngine.Length > 0 ? job.TransferEngine : "—";
+    }
+
+    private void DeveloperDetails_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = DeveloperDetails.Visibility != Visibility.Visible;
+        DeveloperDetails.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) UpdateDeveloperDetails();
     }
 
     private void ShowCompletion_Changed(object sender, RoutedEventArgs e) => showCompletionChanged(ShowCompletionBox.IsChecked == true);

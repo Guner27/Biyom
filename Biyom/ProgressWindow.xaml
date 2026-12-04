@@ -48,28 +48,6 @@
     </TextBlock>
     <TextBlock Grid.Column="2" Text="{Binding SpeedText}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
    </Grid>
-   <Grid x:Name="HttpStatistics" Margin="0,12,0,0" Visibility="Collapsed">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <StackPanel>
-     <TextBlock Text="{local:Translate 'Etkin bağlantı'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
-     <TextBlock x:Name="ActiveHttpConnections" AutomationProperties.AutomationId="ActiveHttpConnections" FontWeight="SemiBold"/>
-    </StackPanel>
-    <StackPanel Grid.Column="1" HorizontalAlignment="Center">
-     <TextBlock Text="{local:Translate 'Toplam HTTP isteği'}" Foreground="{DynamicResource Muted}" FontSize="11" TextAlignment="Center"/>
-     <TextBlock x:Name="HttpRequestCount" AutomationProperties.AutomationId="HttpRequestCount" FontWeight="SemiBold" TextAlignment="Center"/>
-    </StackPanel>
-    <StackPanel Grid.Column="2" HorizontalAlignment="Right">
-     <TextBlock Text="{local:Translate 'Disk blokları'}" Foreground="{DynamicResource Muted}" FontSize="11" TextAlignment="Right"/>
-     <TextBlock x:Name="DiskBlockCount" AutomationProperties.AutomationId="DiskBlockCount" FontWeight="SemiBold" TextAlignment="Right"/>
-    </StackPanel>
-   </Grid>
-   <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-    <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
-     <DataTrigger Binding="{Binding TransferEngine}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-    </Style.Triggers></Style></StackPanel.Style>
-    <TextBlock Text="{local:Translate 'İndirme Sağlayıcısı'}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,6,0"/>
-    <TextBlock Text="{Binding TransferEngine}" AutomationProperties.AutomationId="TransferEngine" FontSize="11" FontWeight="SemiBold"/>
-   </StackPanel>
    <TextBlock Text="{Binding Error, Converter={StaticResource TranslateText}}" Foreground="{DynamicResource DangerInk}" TextWrapping="Wrap" Margin="0,9,0,0">
     <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Error}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
    </TextBlock>
@@ -86,7 +64,26 @@
       <StackPanel Orientation="Horizontal"><Image Source="Assets/Actions/iptal-et.png" Width="17" Height="17" Margin="0,0,6,0"/><TextBlock Text="{local:Translate 'İptal Et'}"/></StackPanel>
      </Button>
     </StackPanel>
-    <Button x:Name="DetailsButton" Content="{local:Translate 'Ayrıntıları Gizle'}" Click="Details_Click" MinHeight="39" MinWidth="132" HorizontalAlignment="Left"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+     <Button x:Name="DetailsButton" Content="{local:Translate 'Ayrıntıları Gizle'}" Click="Details_Click" MinHeight="39" MinWidth="132"/>
+     <Button x:Name="DeveloperDetailsButton" AutomationProperties.AutomationId="ToggleDeveloperDetails"
+      Click="DeveloperDetails_Click" Width="39" MinHeight="39" Padding="0" Margin="0"
+      ToolTip="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource Self}}">
+      <Button.Style>
+       <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="AutomationProperties.Name" Value="{local:Translate 'Geliştirme ayrıntılarını göster'}"/>
+        <Style.Triggers>
+         <DataTrigger Binding="{Binding Visibility, ElementName=DeveloperDetails}" Value="Visible">
+          <Setter Property="AutomationProperties.Name" Value="{local:Translate 'Geliştirme ayrıntılarını gizle'}"/>
+          <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+          <Setter Property="BorderBrush" Value="{DynamicResource FocusStroke}"/>
+         </DataTrigger>
+        </Style.Triggers>
+       </Style>
+      </Button.Style>
+      <Image Source="Assets/Actions/ayarlar.png" RenderOptions.BitmapScalingMode="HighQuality" Width="19" Height="19"/>
+     </Button>
+    </StackPanel>
    </DockPanel>
    <StackPanel x:Name="Details" Margin="0,13,0,0">
     <TextBlock x:Name="PartSummary" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7"/>
@@ -133,6 +130,28 @@
      <StackPanel x:Name="PartMapLanes"/>
     </StackPanel>
    </StackPanel>
+   <Border x:Name="DeveloperDetails" Visibility="Collapsed" AutomationProperties.AutomationId="DeveloperTransferDetails"
+    BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,9,0,0">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <StackPanel>
+      <TextBlock Text="{local:Translate 'Etkin bağlantı'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+      <TextBlock x:Name="ActiveHttpConnections" AutomationProperties.AutomationId="ActiveHttpConnections" FontWeight="SemiBold"/>
+     </StackPanel>
+     <StackPanel Grid.Column="1">
+      <TextBlock Text="{local:Translate 'Toplam HTTP isteği'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+      <TextBlock x:Name="HttpRequestCount" AutomationProperties.AutomationId="HttpRequestCount" FontWeight="SemiBold"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2">
+      <TextBlock Text="{local:Translate 'Disk blokları'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+      <TextBlock x:Name="DiskBlockCount" AutomationProperties.AutomationId="DiskBlockCount" FontWeight="SemiBold"/>
+     </StackPanel>
+     <StackPanel Grid.Column="3">
+      <TextBlock Text="{local:Translate 'İndirme Sağlayıcısı'}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+      <TextBlock x:Name="TransferProvider" AutomationProperties.AutomationId="TransferEngine" FontWeight="SemiBold"/>
+     </StackPanel>
+    </Grid>
+   </Border>
    <CheckBox x:Name="ShowCompletionBox" AutomationProperties.AutomationId="ShowDownloadCompletion" Content="{local:Translate 'İndirme tamamlandı iletişim kutusunu göster'}"
     VerticalContentAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,15,0,0"/>
   </StackPanel>
