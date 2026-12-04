@@ -11,35 +11,80 @@ internal static class Localization
     public const string Turkish = "tr";
     public const string English = "en";
 
-    private static readonly Lazy<Dictionary<string, string>> EnglishStrings = new(() =>
-    {
-        using var stream = typeof(Localization).Assembly.GetManifestResourceStream("Biyom.Localization.en.json")
-            ?? throw new InvalidOperationException("English localization resource is missing.");
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
-    });
+    private static readonly LanguagePack SourceLanguage = new(Turkish, "Türkçe",
+        CultureInfo.GetCultureInfo("tr-TR"), new Dictionary<string, string>());
+    private static readonly Lazy<IReadOnlyList<LanguagePack>> Packs = new(LoadPacks);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static LanguagePack active = SourceLanguage;
 
-    public static string Language { get; private set; } = Turkish;
-    public static CultureInfo Culture => CultureInfo.GetCultureInfo(Language == English ? "en-US" : "tr-TR");
+    internal sealed record LanguagePack(string Code, string Name, CultureInfo Culture,
+        IReadOnlyDictionary<string, string> Strings);
+
+    private sealed record LanguageFile(string Name, string Culture, Dictionary<string, string> Strings);
+
+    internal static IReadOnlyList<LanguagePack> AvailableLanguages => Packs.Value;
+    public static string Language => active.Code;
+    public static CultureInfo Culture => active.Culture;
 
     public static string InstalledLanguage()
     {
-        try { return Normalize(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "language.txt")).Trim()); }
+        try { return Normalize(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "language.txt"))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Turkish; }
     }
 
-    public static string Normalize(string? language) => language == English ? English : Turkish;
+    public static string Normalize(string? language) => FindPack(language).Code;
 
     public static void Use(string language)
     {
-        Language = Normalize(language);
+        active = FindPack(language);
         CultureInfo.DefaultThreadCurrentUICulture = Culture;
         CultureInfo.CurrentUICulture = Culture;
     }
 
-    public static string T(string text) =>
-        Language == English && EnglishStrings.Value.TryGetValue(text, out var translated) ? translated : text;
+    private static LanguagePack FindPack(string? code) =>
+        AvailableLanguages.FirstOrDefault(pack => string.Equals(pack.Code, code?.Trim(), StringComparison.OrdinalIgnoreCase))
+        ?? AvailableLanguages[0];
 
-    public static string F(string text, params object?[] arguments) => string.Format(Culture, T(text), arguments);
+    private static IReadOnlyList<LanguagePack> LoadPacks()
+    {
+        string folder = Path.Combine(AppContext.BaseDirectory, "Languages");
+        string[] paths;
+        try { paths = Directory.GetFiles(folder, "*.json"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return [SourceLanguage]; }
+
+        var packs = new Dictionary<string, LanguagePack>(StringComparer.OrdinalIgnoreCase) { [Turkish] = SourceLanguage };
+        foreach (string path in paths)
+        {
+            try
+            {
+                var file = JsonSerializer.Deserialize<LanguageFile>(File.ReadAllText(path), JsonOptions);
+                if (file?.Strings is null || string.IsNullOrWhiteSpace(file.Name) || string.IsNullOrWhiteSpace(file.Culture))
+                    continue;
+
+                string code = CultureInfo.GetCultureInfo(Path.GetFileNameWithoutExtension(path)).Name;
+                var culture = CultureInfo.GetCultureInfo(file.Culture);
+                if (code.Length > 0 && culture.Name.Length > 0)
+                    packs[code] = new(code, file.Name, culture, file.Strings);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or CultureNotFoundException)
+            {
+                // An unreadable or invalid language file does not prevent Biyom from opening.
+            }
+        }
+
+        return packs.Values.OrderBy(pack => pack.Code == Turkish ? 0 : pack.Code == English ? 1 : 2)
+            .ThenBy(pack => pack.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public static string T(string text) =>
+        active.Strings.TryGetValue(text, out var translated) && !string.IsNullOrWhiteSpace(translated) ? translated : text;
+
+    public static string F(string text, params object?[] arguments)
+    {
+        string translation = T(text);
+        try { return string.Format(Culture, translation, arguments); }
+        catch (FormatException) when (translation != text) { return string.Format(Culture, text, arguments); }
+    }
 }
 
 [MarkupExtensionReturnType(typeof(string))]

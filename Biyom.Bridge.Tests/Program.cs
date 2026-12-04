@@ -24,12 +24,14 @@ string state = Path.Combine(testRoot, "state"), downloads = Path.Combine(testRoo
 int passed = 0;
 void Check(bool value, string message) { if (!value) throw new Exception(message); }
 async Task Verify(string name, Func<Task> run) { await run(); passed++; Console.WriteLine("PASS " + name); }
-await Verify("İngilizce çeviri ana uygulama paketine gömülür", () =>
+await Verify("Dil dosyaları uygulama paketinde bulunur", () =>
 {
-    using var translations = typeof(Biyom.MainWindow).Assembly.GetManifestResourceStream("Biyom.Localization.en.json");
-    Check(translations is not null, "İngilizce çeviri kaynağı eksik.");
-    using var dictionary = JsonDocument.Parse(translations!);
-    Check(dictionary.RootElement.GetProperty("Güncellemeleri denetle").GetString() == "Check for updates",
+    string languages = Path.Combine(root, "Uygulama", "Languages");
+    foreach (string code in new[] { "tr", "en", "de", "fr", "es" })
+        Check(File.Exists(Path.Combine(languages, code + ".json")), $"Dil dosyası paketlenmedi: {code}");
+    using var translations = File.OpenRead(Path.Combine(languages, "en.json"));
+    using var dictionary = JsonDocument.Parse(translations);
+    Check(dictionary.RootElement.GetProperty("strings").GetProperty("Güncellemeleri denetle").GetString() == "Check for updates",
         "İngilizce güncelleme metni eksik.");
     return Task.CompletedTask;
 });

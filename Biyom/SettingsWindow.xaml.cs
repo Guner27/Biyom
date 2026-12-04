@@ -33,7 +33,8 @@ public partial class SettingsWindow : Window
         this.maintain = maintain;
         InitializeComponent();
         InstalledVersion.Text = F("Yüklü sürüm {0}", WindowsUpdates.InstalledText);
-        LanguageChoice.SelectedValue = preferences.Language;
+        LanguageChoice.ItemsSource = Localization.AvailableLanguages;
+        LanguageChoice.SelectedValue = Localization.Normalize(preferences.Language);
         ShowLanguageNotice();
         LanguageChoice.SelectionChanged += (_, _) =>
         {

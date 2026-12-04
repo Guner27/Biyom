@@ -110,10 +110,7 @@
     <TabItem Header="{local:Translate 'Uygulama'}">
      <StackPanel>
       <Label Content="{local:Translate 'Uygulama dili'}" Target="{Binding ElementName=LanguageChoice}" Padding="0,0,0,6"/>
-      <ComboBox x:Name="LanguageChoice" Width="185" HorizontalAlignment="Left" SelectedValuePath="Tag">
-       <ComboBoxItem Tag="tr" Content="Türkçe"/>
-       <ComboBoxItem Tag="en" Content="English"/>
-      </ComboBox>
+      <ComboBox x:Name="LanguageChoice" Width="185" HorizontalAlignment="Left" DisplayMemberPath="Name" SelectedValuePath="Code"/>
       <TextBlock x:Name="LanguageNotice" Text="{local:Translate 'Dil değişikliği Biyom yeniden açıldığında uygulanır.'}"
        Visibility="Collapsed" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"/>
       <Border Height="1" Background="{DynamicResource Line}" Margin="0,17,0,14"/>
