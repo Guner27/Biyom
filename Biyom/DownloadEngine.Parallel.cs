@@ -111,6 +111,11 @@ public sealed partial class DownloadEngine
             }
         }
 
+        if (missing > 0)
+        {
+            job.ResumeSupported = true;
+            job.Refresh();
+        }
         using var group = CancellationTokenSource.CreateLinkedTokenSource(token);
         var gate = new object();
         var failures = new List<Exception>();

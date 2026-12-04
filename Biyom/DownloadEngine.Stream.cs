@@ -55,6 +55,7 @@ public sealed partial class DownloadEngine
                 else remaining.Enqueue((track, piece));
             }
 
+        job.ResumeSupported = true;
         job.Status = "İndiriliyor";
         job.TransferStage = "Medya indiriliyor";
         job.IsProcessing = false;

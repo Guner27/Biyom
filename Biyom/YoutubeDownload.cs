@@ -23,6 +23,7 @@ public static partial class YoutubeDownload
         using var preparation = job.YoutubePreparation;
         job.YoutubePreparation = null;
         job.TransferEngine = "yt-dlp";
+        job.ResumeSupported = null;
         job.EstimatedTotal = null;
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
             throw new IOException("Geçersiz medya adresi.");

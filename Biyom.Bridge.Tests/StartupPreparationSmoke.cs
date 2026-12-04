@@ -21,6 +21,7 @@ internal static class StartupPreparationSmoke
         Check(server.PrefetchRanges.ToArray().SequenceEqual([0L]), "Expected one request for the prefix.");
         await engine.RunAsync(job, token.Token);
         Check(job.Status == "Tamamlandı" && File.ReadAllBytes(job.FinalPath).SequenceEqual(server.PrefetchData), "File bytes changed.");
+        Check(job.ResumeSupported == true && job.ResumeSupportText == "Evet", "Verified range support was not reported.");
         Check(server.PrefetchRanges.Count > 1 && server.PrefetchRanges.Count(offset => offset == 0) == 1 &&
             server.PrefetchRanges.Contains(DownloadEngine.PrefetchLimit), "Confirmed download did not reuse its first block.");
 

@@ -21,6 +21,7 @@
  <SolidColorBrush x:Key="ProgressTrack" Color="#EDE4F3"/>
  <SolidColorBrush x:Key="InputSelection" Color="#C5A1E2"/>
  <SolidColorBrush x:Key="MarqueeFill" Color="#286739A5"/>
+ <SolidColorBrush x:Key="ResumeSupportedInk" Color="#246449"/>
  <SolidColorBrush x:Key="DangerInk" Color="#9E3D48"/>
  <SolidColorBrush x:Key="DangerAction" Color="#973B56"/>
  <SolidColorBrush x:Key="HeaderInk" Color="#FFF9FE"/>

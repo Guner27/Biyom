@@ -49,6 +49,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
     [JsonIgnore] internal bool IsProcessing { get; set; }
     [JsonIgnore] internal double? ProcessingPercent { get; set; }
     [JsonIgnore] public string DisplayStatus => TransferStage.Length == 0 ? Status : TransferStage;
+    [JsonIgnore] public bool? ResumeSupported { get; internal set; }
+    [JsonIgnore] public string ResumeSupportText => ResumeSupported switch { true => "Evet", false => "Hayır", _ => "Bilinmiyor" };
     [JsonIgnore] public DownloadPart[] Parts { get; internal set; } = [];
     [JsonIgnore] internal MediaTrackProgress[] MediaTracks { get; set; } = [];
     [JsonIgnore] internal TransferPartLane[] MediaPartLanes { get; set; } = [];
@@ -257,6 +259,7 @@ public sealed partial class DownloadEngine : IDisposable
     public async Task RunAsync(DownloadJob job, CancellationToken token, Action? checkpoint = null)
     {
         job.TransferEngine = "Biyom";
+        job.ResumeSupported = job.IsBrowserImage ? false : null;
         job.EstimatedTotal = null;
         DownloadStorage.PrepareArtifacts(job);
         if (job.IsBrowserImage)
@@ -379,6 +382,7 @@ public sealed partial class DownloadEngine : IDisposable
                 await DownloadSingleAsync(job, progress, allowParallel, retryConnections, token, checkpoint);
                 return;
             }
+            job.ResumeSupported = true;
             state = new(UrlKey(job.Url), responseKey, previousTag, length, offset,
                 Digests: CombineDigests(saved?.Digests, ReadDigests(response, full: false)));
         }
@@ -399,6 +403,8 @@ public sealed partial class DownloadEngine : IDisposable
                 await DownloadParallelAsync(job, state with { ChunkSize = chunkSize, Positioned = true }, progress, retryConnections, token, checkpoint);
                 return;
             }
+            job.ResumeSupported = tag is null || resume || !allowParallel || response.Headers.AcceptRanges.Contains("none", StringComparer.OrdinalIgnoreCase)
+                ? false : response.Headers.AcceptRanges.Contains("bytes", StringComparer.OrdinalIgnoreCase) ? true : null;
             offset = 0;
         }
 

@@ -347,6 +347,7 @@ public partial class MainWindow : Window
     }
     private async Task RunJob(DownloadJob j, CancellationTokenSource cts)
     {
+        j.ResumeSupported = j.IsLiveRecording || j.SubtitleFormat.Length > 0 ? false : null;
         var speedTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TransferRate.SampleInterval };
         speedTimer.Tick += (_, _) => j.RefreshSpeedEstimate();
         speedTimer.Start();
