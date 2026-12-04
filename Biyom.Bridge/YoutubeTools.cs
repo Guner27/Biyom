@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Biyom.Bridge;
 
 public sealed record YoutubeOptions(VideoOption[] Video, int[] AudioBitrates, MediaTrackGroup[]? TrackGroups = null,
-    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null);
+    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null, double? DurationSeconds = null, long? Mp3SourceBytes = null);
 
 public static partial class YoutubeTools
 {
@@ -43,7 +43,10 @@ public static partial class YoutubeTools
         if(!root.TryGetProperty("formats",out var formats)) return new([], []);
         var available = formats.EnumerateArray()
             .Where(f => !f.TryGetProperty("has_drm", out var drm) || drm.ValueKind != JsonValueKind.True).ToArray();
-        if (music) return DescribeMusic(root, available);
+        var bestAudio = available.LastOrDefault(f => Field(f, "vcodec") == "none" && HasCodec(f, "acodec"));
+        long? mp3SourceBytes = bestAudio.ValueKind == JsonValueKind.Object ? ExactSize(bestAudio) : null;
+        double? durationSeconds = Number(root, "duration") is > 0 and <= 8640000 and var seconds ? seconds : null;
+        if (music) return DescribeMusic(root, available) with { DurationSeconds = durationSeconds, Mp3SourceBytes = mp3SourceBytes };
         var video = available.Where(f => HasCodec(f, "vcodec"))
             .Select(f=>f.TryGetProperty("height",out var height)&&height.TryGetInt32(out var number)?number:0)
             .Where(h=>h>0&&h<=8640).Distinct().OrderByDescending(h=>h).Take(32)
@@ -55,7 +58,8 @@ public static partial class YoutubeTools
             var group = groups.FirstOrDefault(group => group.Id == (separate ? "separate" : "combined"));
             return group is null ? option : option with { TrackGroup = group.Id, DefaultAudio = option.AudioId };
         }).ToArray();
-        return new(tracks.Length > 0 ? tracks : video, available.Any(f => HasCodec(f, "acodec")) ? [..Mp3Bitrates] : [], groups);
+        return new(tracks.Length > 0 ? tracks : video, available.Any(f => HasCodec(f, "acodec")) ? [..Mp3Bitrates] : [], groups,
+            DurationSeconds: durationSeconds, Mp3SourceBytes: mp3SourceBytes);
 
         static bool HasCodec(JsonElement format, string key) => format.TryGetProperty(key, out var codec) &&
             codec.ValueKind == JsonValueKind.String && codec.GetString() is { Length: > 0 } name && name != "none";
@@ -101,6 +105,10 @@ public static partial class YoutubeTools
             return null;
         }
     }
+    private static long? ExactSize(JsonElement format) =>
+        format.TryGetProperty("filesize", out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt64(out long size) && size is > 0 and <= (1L << 50) ? size : null;
+
     private static async Task<string> ReadInfoAsync(string root,string url,CancellationToken token,string? format = null,string manifest = "",string sourcePage = "",bool multiAudio = false)
     {
         if (!IsVideoPage(url) && !IsManifest(url, manifest)) throw new ArgumentException("Geçersiz medya adresi.");

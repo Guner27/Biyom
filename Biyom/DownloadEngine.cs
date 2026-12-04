@@ -30,6 +30,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public int AudioBitrate { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Biyom.Bridge.YoutubeMusicInfo? Music { get; set; }
+    [JsonIgnore] internal DownloadPreparation<PreparedYoutubeSource>? YoutubePreparation { get; set; }
+    [JsonIgnore] internal DownloadPreparation<DownloadEngine.PrefetchedFile>? HttpPreparation { get; set; }
     public string StreamMime { get; set; } = "";
     public string VideoId { get; set; } = "";
     public string AudioId { get; set; } = "";
@@ -235,7 +237,7 @@ public sealed partial class DownloadEngine : IDisposable
     internal sealed record FileDigest(string Algorithm, string Value);
     internal sealed record TransferState(string SourceKey, string ResponseKey, string? Tag, long? Total,
         long Committed, long ChunkSize = 0, FileDigest[]? Digests = null,
-        string? Destination = null, string? PublishedHash = null, bool Ready = false, bool Positioned = false);
+        string? Destination = null, string? PublishedHash = null, bool Ready = false, bool Positioned = false, bool Prefetched = false);
 
     internal enum FailurePhase { Request, RequestTimeout, HttpStatus, BodyRead, BodyTimeout, BodyEnded }
 
@@ -262,6 +264,7 @@ public sealed partial class DownloadEngine : IDisposable
             await PublishBrowserImageAsync(job, token, checkpoint);
             return;
         }
+        if (await UsePrefetchedFileAsync(job, token, checkpoint)) return;
         var progress = new TransferProgress(job);
         bool allowParallel = true;
         int? retryConnections = null;
@@ -367,7 +370,15 @@ public sealed partial class DownloadEngine : IDisposable
             if (!resume || range?.Length is not long length || length <= offset ||
                 (previousLength.HasValue && previousLength.Value != length) ||
                 !ValidRange(response, offset, length - 1, length, previousTag!, previousKey, requireTag: false))
-                throw new IOException("Sunucunun devam yanıtı tutarsız. Mevcut kısım korundu.");
+            {
+                if (saved?.Prefetched != true) throw new IOException("Sunucunun devam yanıtı tutarsız. Mevcut kısım korundu.");
+                response.Dispose();
+                DownloadStorage.RemoveParts(job);
+                job.ETag = null;
+                job.Total = null;
+                await DownloadSingleAsync(job, progress, allowParallel, retryConnections, token, checkpoint);
+                return;
+            }
             state = new(UrlKey(job.Url), responseKey, previousTag, length, offset,
                 Digests: CombineDigests(saved?.Digests, ReadDigests(response, full: false)));
         }
@@ -382,7 +393,7 @@ public sealed partial class DownloadEngine : IDisposable
                 total is >= ParallelThreshold and <= long.MaxValue / 2 &&
                 DownloadStorage.HasSpace(job.Folder, total.Value))
             {
-                long chunkSize = Math.Max(4L * 1024 * 1024, (total!.Value - 1) / 4096 + 1);
+                long chunkSize = CheckpointBlockSize(total!.Value);
                 response.Dispose();
                 DownloadStorage.RemoveParts(job);
                 await DownloadParallelAsync(job, state with { ChunkSize = chunkSize, Positioned = true }, progress, retryConnections, token, checkpoint);

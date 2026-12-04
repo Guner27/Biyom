@@ -95,8 +95,9 @@ public partial class SettingsWindow : Window
         KeepInTray.IsChecked = preferences.KeepInTray;
         NotifyDownloads.IsChecked = preferences.NotifyDownloads;
         OpenProgress.IsChecked = preferences.OpenProgressOnStart;
+        PrefetchHttp.IsChecked = preferences.PrefetchHttpBeforeApproval;
         ShowCompletion.IsChecked = preferences.ShowDownloadCompletion;
-        foreach (var option in new[] { KeepInTray, NotifyDownloads, OpenProgress, ShowCompletion })
+        foreach (var option in new[] { KeepInTray, NotifyDownloads, OpenProgress, ShowCompletion, PrefetchHttp })
         {
             option.Checked += Changed;
             option.Unchecked += Changed;
@@ -108,6 +109,7 @@ public partial class SettingsWindow : Window
             preferences.KeepInTray = KeepInTray.IsChecked == true;
             preferences.NotifyDownloads = NotifyDownloads.IsChecked == true;
             preferences.OpenProgressOnStart = OpenProgress.IsChecked == true;
+            preferences.PrefetchHttpBeforeApproval = PrefetchHttp.IsChecked == true;
             preferences.ShowDownloadCompletion = ShowCompletion.IsChecked == true;
             save(); tray();
         }

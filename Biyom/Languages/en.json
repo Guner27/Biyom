@@ -71,6 +71,8 @@
     "İndirilen": "Downloaded",
     "İndirilen  ": "Downloaded  ",
     "İndirme Ayrıntıları": "Download Details",
+    "Onay penceresi açıkken dosyayı önceden indirmeye başla": "Start pre-downloading the file while the confirmation window is open",
+    "Devam edilebilen tarayıcı dosyalarının ilk 4 MiB kadarını hazırlar.": "Prepares up to the first 4 MiB of resumable browser downloads.",
     "İndirme başlayınca ilerleme penceresini aç": "Open the progress window when a download starts",
     "İndirme tamamlandı": "Download complete",
     "İndirme tamamlandı iletişim kutusunu göster": "Show the download complete dialog",

@@ -23,6 +23,8 @@ try
         int[] audio = [];
         YoutubeSourceAudio[]? sourceAudio = null;
         YoutubeMusicInfo? music = null;
+        double? durationSeconds = null;
+        long? mp3SourceBytes = null;
         MediaTrackGroup[]? trackGroups = null;
         string? providerDiagnostic = null;
         if (stream && request.Provider != "yt-dlp")
@@ -59,12 +61,15 @@ try
                 audio = options.AudioBitrates;
                 sourceAudio = options.SourceAudio;
                 music = options.Music;
+                durationSeconds = options.DurationSeconds;
+                mp3SourceBytes = options.Mp3SourceBytes;
             }
             trackGroups = options.TrackGroups;
         }
         bool found = video.Length > 0 || audio.Length > 0 || sourceAudio is { Length: > 0 };
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
             Options: video, AudioBitrates: audio, TrackGroups: trackGroups, SourceAudio: sourceAudio, Music: music,
+            DurationSeconds: durationSeconds, Mp3SourceBytes: mp3SourceBytes,
             ProviderDiagnostic: request.Provider == "biyom" && !found ? providerDiagnostic ?? "Yayın listesinde Biyom’un kullanabileceği kalite bulunamadı." : null);
         while (reply.TrackGroups is { Length: > 0 } groups &&
             JsonSerializer.SerializeToUtf8Bytes(reply, Protocol.Json).Length > Protocol.MaxMessage)

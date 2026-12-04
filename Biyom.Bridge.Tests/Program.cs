@@ -10,6 +10,8 @@ using System.Text;
 using System.Text.Json;
 
 string root = Path.GetFullPath(args.First());
+if (args.Contains("--startup-preparation")) { await StartupPreparationSmoke.RunAsync(root); return; }
+if (args.Contains("--measure-youtube-startup")) { await StartupPreparationSmoke.MeasureYoutubeAsync(root); return; }
 if (args.Contains("--mp3-tags")) { await Mp3TagSmoke.RunAsync(root); return; }
 if (args.Contains("--window-focus")) { WindowFocusSmoke.Run(root); return; }
 if (args.Contains("--stream-fixtures"))
@@ -257,10 +259,43 @@ if (args.Contains("--dashboard"))
 Process? desktop = null;
 try
 {
+    bool prefetchWindow = args.Contains("--http-prefetch-window");
+    if (prefetchWindow)
+    {
+        Directory.CreateDirectory(state);
+        File.WriteAllText(Path.Combine(state, "preferences.json"),
+            """{"PrefetchHttpBeforeApproval":true,"OpenProgressOnStart":false,"ShowDownloadCompletion":false}""");
+    }
     var start = new ProcessStartInfo(app) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
     start.Environment["AKIS_DATA_HOME"] = state; start.Environment["AKIS_DOWNLOAD_HOME"] = downloads;
     desktop = Process.Start(start)!;
     await Task.Delay(500);
+    if (prefetchWindow)
+    {
+        string url = server.Url + "prefetch-range.bin";
+        foreach (var (name, button) in new[] { ("cancel.bin", "CancelDownload"), ("later.bin", "LaterButton"), ("confirm.bin", "ConfirmDownload") })
+        {
+            var pending = Native(new BrowserRequest("offer-file", url, RequestId: Guid.NewGuid().ToString(), FileName: name));
+            await FindControl("ConfirmDownload");
+            int expected = name == "cancel.bin" ? 1 : name == "later.bin" ? 2 : 3;
+            for (int n = 0; n < 40 && server.PrefetchRanges.Count < expected; n++) await Task.Delay(100);
+            Check(server.PrefetchRanges.Count == expected && server.PrefetchRanges.All(offset => offset == 0),
+                "Onaydan önce yalnızca ilk aralık hazırlanmıyor.");
+            Check(!Directory.Exists(Path.Combine(state, "Transfers")), "Onaydan önce geçici dosya oluşturuldu.");
+            await ClickControl(button);
+            var accepted = await pending;
+            Check(accepted.Ok == (button != "CancelDownload"), "İndirme onay durumu tutarsız.");
+        }
+        string path = Path.Combine(downloads, "confirm.bin");
+        for (int n = 0; n < 80 && !File.Exists(path); n++) await Task.Delay(100);
+        Check(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(server.PrefetchData) &&
+            server.PrefetchRanges.Count(offset => offset == 0) == 3 && server.PrefetchRanges.Contains(Biyom.DownloadEngine.PrefetchLimit),
+            "Onaylanan indirme hazır baytları koruyarak tamamlanmadı.");
+        Check(!File.Exists(Path.Combine(downloads, "cancel.bin")) && !File.Exists(Path.Combine(downloads, "later.bin")),
+            "İptal veya Sonra İndir dosyası yayımlandı.");
+        Console.WriteLine("PASS HTTP onay penceresinde ön indirme, İptal, Sonra İndir ve İndir.");
+        return;
+    }
     var request = new BrowserRequest("download", server.Url + "video.webm", "Test video", "video/webm", Guid.NewGuid().ToString());
     BridgeReply? response = null;
     await Verify("Native host > named pipe > gerçek masaüstü indirme", async () =>
@@ -785,6 +820,9 @@ sealed class MediaServer : IAsyncDisposable
     readonly List<Task> pending = [];
     public byte[] Png { get; } = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lX8AAAAASUVORK5CYII=");
     public byte[] Data { get; } = Enumerable.Range(0, 65536).Select(i => (byte)(i % 251)).ToArray();
+    private readonly Lazy<byte[]> prefetchData = new(() => Enumerable.Range(0, 20 * 1024 * 1024).Select(i => (byte)(i % 251)).ToArray());
+    public byte[] PrefetchData => prefetchData.Value;
+    public System.Collections.Concurrent.ConcurrentQueue<long> PrefetchRanges { get; } = new();
     public string Url { get; }
     public MediaServer() { listener.Start(); Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"; accept = Accept(); }
     async Task Accept()
@@ -800,8 +838,26 @@ sealed class MediaServer : IAsyncDisposable
             using var stream = client.GetStream(); using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
             var first = await reader.ReadLineAsync() ?? "";
             bool imageReferer = false;
+            string range = "";
             while (await reader.ReadLineAsync() is { Length: > 0 } line)
+            {
                 imageReferer |= line.Equals("Referer: " + Url + "gallery", StringComparison.OrdinalIgnoreCase);
+                if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase)) range = line["Range: bytes=".Length..];
+            }
+            if (first.Contains("/prefetch-range.bin "))
+            {
+                byte[] file = PrefetchData;
+                string[] bounds = range.Split('-');
+                int from = int.TryParse(bounds[0], out int start) ? start : 0;
+                int to = bounds.Length == 2 && int.TryParse(bounds[1], out int end) ? Math.Min(end, file.Length - 1) : file.Length - 1;
+                PrefetchRanges.Enqueue(from);
+                string status = range.Length == 0 ? "200 OK" : "206 Partial Content";
+                string contentRange = range.Length == 0 ? "" : $"Content-Range: bytes {from}-{to}/{file.Length}\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\n{contentRange}Content-Length: {to - from + 1}\r\nETag: \"prefetch-test\"\r\nConnection: close\r\n\r\n"), stop.Token);
+                if (!first.StartsWith("HEAD ", StringComparison.Ordinal))
+                    await stream.WriteAsync(file.AsMemory(from, to - from + 1), stop.Token);
+                return;
+            }
             bool image = first.Contains("/image-no-ext ");
             bool html = first.Contains("login.webm");
             bool slow = first.Contains("slow-live.webm");

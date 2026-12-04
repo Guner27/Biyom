@@ -17,6 +17,7 @@ internal sealed class DownloadPreferences
     public bool KeepInTray { get; set; }
     public bool NotifyDownloads { get; set; }
     public bool OpenProgressOnStart { get; set; } = true;
+    public bool PrefetchHttpBeforeApproval { get; set; }
     public bool ShowDownloadCompletion { get; set; } = true;
     public ThemePreference Theme { get; set; } = ThemePreference.System;
     public string? Language { get; set; }

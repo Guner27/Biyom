@@ -71,6 +71,8 @@
     "İndirilen": "Descargado",
     "İndirilen  ": "Descargado  ",
     "İndirme Ayrıntıları": "Detalles de la descarga",
+    "Onay penceresi açıkken dosyayı önceden indirmeye başla": "Iniciar la descarga previa mientras se muestra la confirmación",
+    "Devam edilebilen tarayıcı dosyalarının ilk 4 MiB kadarını hazırlar.": "Prepara hasta los primeros 4 MiB de descargas reanudables del navegador.",
     "İndirme başlayınca ilerleme penceresini aç": "Abrir la ventana de progreso al iniciar una descarga",
     "İndirme tamamlandı": "Descarga completada",
     "İndirme tamamlandı iletişim kutusunu göster": "Mostrar el cuadro de diálogo al completar una descarga",

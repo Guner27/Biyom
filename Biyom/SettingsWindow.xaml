@@ -129,6 +129,9 @@
       <Border Height="1" Background="{DynamicResource Line}" Margin="0,8,0,7"/>
       <CheckBox x:Name="OpenProgress" Content="{local:Translate 'İndirme başlayınca ilerleme penceresini aç'}"/>
       <CheckBox x:Name="ShowCompletion" Content="{local:Translate 'İndirme tamamlandı iletişim kutusunu göster'}" Margin="0,4,0,0"/>
+      <CheckBox x:Name="PrefetchHttp" Content="{local:Translate 'Onay penceresi açıkken dosyayı önceden indirmeye başla'}" Margin="0,7,0,0"/>
+      <TextBlock Text="{local:Translate 'Devam edilebilen tarayıcı dosyalarının ilk 4 MiB kadarını hazırlar.'}"
+       Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="22,3,0,0"/>
      </StackPanel>
     </TabItem>
     <TabItem Header="{local:Translate 'Kuyruk'}">

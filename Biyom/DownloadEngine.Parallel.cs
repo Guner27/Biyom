@@ -11,6 +11,7 @@ public sealed partial class DownloadEngine
 {
     private const long RetryRangeLimit = 32L * 1024 * 1024;
     private const int RangeRetryCount = 2;
+    private static long CheckpointBlockSize(long total) => Math.Max(4L * 1024 * 1024, (total - 1) / 4096 + 1);
     private sealed class ParallelRange(int first, int end)
     {
         internal int First { get; private set; } = first;

@@ -55,8 +55,15 @@
       }
     }
 
+    const keyFor = (scope,request) => scope + '\n' + JSON.stringify([request.action,request.url,request.sourcePage || '',request.provider || '']);
+    async function peek(scope,request) {
+      await loaded;
+      const entry = results.get(keyFor(scope,request));
+      return entry?.expires > Date.now() ? {result:entry.result,observedAt:entry.expires-ttl} : null;
+    }
+
     function get(scope,request,foreground=false) {
-      const key = scope + '\n' + JSON.stringify([request.action,request.url,request.sourcePage || '',request.provider || '']);
+      const key = keyFor(scope,request);
       const existing = jobs.get(key);
       if (existing) {
         if (foreground) { existing.foreground = true; run(); }
@@ -101,7 +108,7 @@
       });
     }
 
-    return {get,clear};
+    return {get,peek,clear};
   }
 
   globalThis.AkisQualityCache = Object.freeze({create});

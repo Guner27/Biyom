@@ -383,7 +383,9 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   }};
   chrome.runtime.sendNativeMessage=async (_host,request)=>{
    pending.push(request);
-   return {ok:true,audioBitrates:[320,256,128],sourceAudio:[{container:'m4a',audioId:'140',codec:'AAC',bitrate:129}]};
+   return {ok:true,audioBitrates:[320,256,128],durationSeconds:201,mp3SourceBytes:42000,
+     music:{title:'Parça',artist:'Sanatçı',album:'Albüm',year:2024,artwork:''},
+     sourceAudio:[{container:'m4a',audioId:'140',codec:'AAC',bitrate:129,bytes:40000}]};
   };
   try {
    assert.equal(media.youtubePage(music(first)+'&list=abc'),music(first));
@@ -395,10 +397,15 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
    const request={type:'AKIS_YOUTUBE_DOWNLOAD',url:music(first),height:0,container:'m4a',audioId:'140'};
    assert.equal((await message(request,from)).ok,true);
    assert.equal(pending.at(-1).audioId,'140');
+   assert.equal(pending.at(-1).sourceEstimate.sourceBytes,40000);
+   assert.equal(pending.filter(request=>request.action==='inspect-youtube').length,1);
    const tags={title:'Parça',artist:'Sanatçı',album:'Albüm',year:2024,artwork:'https://lh3.googleusercontent.com/cover=w96-h96'};
    const tagged={...request,container:'mp3',audioId:'',audioBitrate:320,music:tags};
    assert.equal((await message(tagged,from)).ok,true);
    assert.deepEqual({...pending.at(-1).music},tags);
+   assert.equal(pending.at(-1).sourceEstimate.sourceBytes,42000);
+   assert.equal(pending.at(-1).sourceEstimate.durationSeconds,201);
+   assert.equal(pending.at(-1).sourceEstimate.music.title,'Parça');
    assert.equal((await message({...request,music:tags},from)).ok,true);
    assert.equal(pending.at(-1).music,undefined);
    assert.equal((await message({...tagged,music:{...tags,artwork:'https://i.ytimg.com.evil.test/cover'}},from)).ok,true);
@@ -409,7 +416,8 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
    id=second;
    assert.equal((await message({...request,url:music(second)},sender(0,'previous-document'))).ok,false);
    assert.equal((await message(request,from)).ok,false);
-   assert.equal((await message({...request,url:music(second)},from)).ok,true);
+   assert.equal((await message({...request,url:music(second),sourceEstimate:{sourceBytes:10}},from)).ok,true);
+   assert.equal(pending.at(-1).sourceEstimate,undefined);
   } finally { navigation=null;chrome.scripting=oldScripting; }
  });
  await check('Panelde ses ve altyazı işaretlenebilir ve otomatik altyazı etiketlenir',async()=>{

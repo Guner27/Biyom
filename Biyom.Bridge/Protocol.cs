@@ -6,10 +6,11 @@ using System.Text.Json;
 
 namespace Biyom.Bridge;
 
-public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "", int SubtitleBytes = 0, YoutubeMusicInfo? Music = null);
+public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "", int SubtitleBytes = 0, YoutubeMusicInfo? Music = null, MediaSourceEstimate? SourceEstimate = null);
+public sealed record MediaSourceEstimate(long SourceBytes, long ObservedAt, double? DurationSeconds = null, YoutubeMusicInfo? Music = null);
 public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null, string? ProviderDiagnostic = null,
-    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null);
-public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "", string TrackGroup = "", string DefaultAudio = "");
+    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null, double? DurationSeconds = null, long? Mp3SourceBytes = null);
+public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "", string TrackGroup = "", string DefaultAudio = "", long? SourceBytes = null);
 
 public static class Protocol
 {

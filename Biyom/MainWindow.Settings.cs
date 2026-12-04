@@ -154,7 +154,8 @@ public partial class MainWindow
     private async Task<string> RunMaintenanceAsync(string action, bool restore)
     {
         bool bridge = action == "Bridge";
-        if (!bridge && (mediaMaintenance || jobs.Any(job => job.UsesMediaTool && active.ContainsKey(job.Id))))
+        if (!bridge && (mediaMaintenance || downloadPreparation?.IsRunning == true ||
+            jobs.Any(job => job.UsesMediaTool && active.ContainsKey(job.Id) || job.YoutubePreparation?.IsRunning == true)))
             return T("Medya indirmeleri duraklatıldığında araç güncellemesini yeniden deneyin.");
         try
         {

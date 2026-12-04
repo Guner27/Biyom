@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private DownloadPreferences preferences = new();
     private bool closing, ready, pumping, backgroundLaunch, bulkDialogOpen;
     private AddWindow? downloadDialog;
+    private DownloadPreparation<PreparedYoutubeSource>? downloadPreparation;
     private Guid? renewalTarget;
     private readonly HashSet<Guid> renewing = new();
     private string? QueueSelected => QueueFilter.SelectedIndex > 0 ? QueueFilter.SelectedItem as string : null;
@@ -157,6 +158,7 @@ public partial class MainWindow : Window
             downloadDialog?.Activate();
             return new(false, "Biyom’da indirme ayarları penceresi zaten açık.");
         }
+        DownloadPreparation<DownloadEngine.PrefetchedFile>? httpPreparation = null;
         try
         {
             bool youtube = request?.Action == "download-youtube";
@@ -183,27 +185,50 @@ public partial class MainWindow : Window
             {
                 if (dialog.IsVisible) dialog.Close();
             }));
-            if (token.IsCancellationRequested || !await dialog.ShowConfirmationAsync() || closing || token.IsCancellationRequested)
-                return new(false, "Aktarım iptal edildi.");
-            media |= dialog.RecordingSeconds > 0;
+            if (token.IsCancellationRequested) return new(false, "Aktarım iptal edildi.");
             var job = new DownloadJob
             {
-                DateAdded = DateTimeOffset.UtcNow,
-                Url = dialog.Address, Folder = dialog.Destination, FileName = dialog.DownloadName,
-                MediaOnly = media, ImageOnly = image, GeneralFile = !media, QueueName = dialog.QueueName, CategoryOverride = dialog.SelectedCategory,
-                BrowserImageLength = imageLength, Total = browserImage ? imageLength : null,
-                Status = dialog.StartNow ? "Kuyrukta" : "Bekletiliyor",
-                UseServerName = !media && !browserImage && dialog.UseServerName, BrowserRequestId = request?.RequestId ?? "",
-                SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? dialog.Address : "",
-                Cookie = media ? "" : request?.Cookie ?? "", NeedsSession = !media && request?.Cookie.Length > 0,
-                Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "",
+                Url = request?.Url ?? "", FileName = name, QueueName = dialog.QueueName, GeneralFile = !media,
+                SourcePage = Protocol.TryFileUri(request?.SourcePage, out _) ? request!.SourcePage : youtube ? request!.Url : "",
                 Youtube = youtube, StreamMime = stream ? request!.Mime : "",
                 SubtitleFormat = subtitle ? request!.Mime : "", SubtitleBytes = subtitle ? request!.SubtitleBytes : 0, VideoHeight = request?.Height ?? 0,
                 AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv", Music = request?.Music,
-                RecordingSeconds = dialog.RecordingSeconds,
                 VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", SelectedMediaTracks = request?.MediaTracks, StreamKey = request?.StreamKey ?? "",
                 HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
             };
+            var confirmation = dialog.ShowConfirmationAsync();
+            if (!mediaMaintenance && (youtube || stream && !job.UsesNativeStream))
+                downloadPreparation = YoutubePreparation.Begin(AppContext.BaseDirectory, job, request!.SourceEstimate);
+            if (preferences.PrefetchHttpBeforeApproval && request is { Action: "offer-file", Cookie.Length: 0 } &&
+                !image && Protocol.TryFileUri(job.Url, out _))
+            {
+                job.Status = "Kuyrukta";
+                if (preferences.ReadyJobs(jobs.Where(entry => !renewing.Contains(entry.Id)).Append(job),
+                        active.Keys, allowMedia: !mediaMaintenance).Contains(job))
+                    httpPreparation = engine.BeginHttpPreparation(job);
+            }
+            if (!await confirmation || closing || token.IsCancellationRequested)
+                return new(false, "Aktarım iptal edildi.");
+
+            media |= dialog.RecordingSeconds > 0;
+            job.DateAdded = DateTimeOffset.UtcNow;
+            job.Url = dialog.Address;
+            job.Folder = dialog.Destination;
+            job.FileName = dialog.DownloadName;
+            job.MediaOnly = media;
+            job.ImageOnly = image;
+            job.GeneralFile = !media;
+            job.QueueName = dialog.QueueName;
+            job.CategoryOverride = dialog.SelectedCategory;
+            job.BrowserImageLength = imageLength;
+            job.Total = browserImage ? imageLength : null;
+            job.Status = dialog.StartNow ? "Kuyrukta" : "Bekletiliyor";
+            job.UseServerName = !media && !browserImage && dialog.UseServerName;
+            job.BrowserRequestId = request?.RequestId ?? "";
+            job.Cookie = media ? "" : request?.Cookie ?? "";
+            job.NeedsSession = !media && request?.Cookie.Length > 0;
+            job.Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "";
+            job.RecordingSeconds = dialog.RecordingSeconds;
             try
             {
                 if (browserImage)
@@ -231,13 +256,27 @@ public partial class MainWindow : Window
                 preferences.RememberFolder(job.DisplayCategory, job.Folder);
                 SavePreferences();
             }
+            if (dialog.StartNow)
+            {
+                job.YoutubePreparation = downloadPreparation;
+                downloadPreparation = null;
+                job.HttpPreparation = httpPreparation;
+                httpPreparation = null;
+            }
             Downloads.SelectedItem = job;
             UpdateView();
             if (dialog.StartNow && preferences.OpenProgressOnStart) ShowProgress(job, activate: true);
             Pump();
+            if (!active.ContainsKey(job.Id)) ReleaseHttpPreparation(job);
             return new(true, "İndirme Biyom’a eklendi.", job.Id.ToString());
         }
-        finally { downloadDialog = null; }
+        finally
+        {
+            httpPreparation?.Dispose();
+            downloadPreparation?.Dispose();
+            downloadPreparation = null;
+            downloadDialog = null;
+        }
     }
 
     public async Task<BridgeReply> AcceptBrowserRequest(BrowserRequest request, CancellationToken token, string? imagePath = null)
@@ -407,7 +446,11 @@ public partial class MainWindow : Window
             job.Status = "Duraklatılıyor";
             cts.Cancel();
         }
-        else if (job.Status == "Kuyrukta") job.Status = "Duraklatıldı";
+        else if (job.Status == "Kuyrukta")
+        {
+            ReleasePreparation(job);
+            job.Status = "Duraklatıldı";
+        }
         job.Refresh();
     }
     private void Cancel_Click(object sender, RoutedEventArgs e) => CancelJobs(SelectedJobs);
@@ -432,8 +475,22 @@ public partial class MainWindow : Window
         SaveState();
         UpdateView();
     }
+    private static void ReleasePreparation(DownloadJob job)
+    {
+        job.YoutubePreparation?.Dispose();
+        job.YoutubePreparation = null;
+        ReleaseHttpPreparation(job);
+    }
+
+    private static void ReleaseHttpPreparation(DownloadJob job)
+    {
+        job.HttpPreparation?.Dispose();
+        job.HttpPreparation = null;
+    }
+
     private static void Discard(DownloadJob j)
     {
+        ReleasePreparation(j);
         j.ResumeOnSchedule = false;
         try
         {
@@ -520,6 +577,7 @@ public partial class MainWindow : Window
         }
         closing = true; IsEnabled = false; timer.Stop();
         downloadDialog?.Close();
+        foreach (var job in jobs) ReleasePreparation(job);
         foreach (var job in jobs.Where(j => active.ContainsKey(j.Id) && j.Status is "Bağlanıyor" or "İndiriliyor" or "Yeniden denenecek"))
             if (preferences.Queues.Any(q => q.Name == job.QueueName && q.Schedule is not null)) job.ResumeOnSchedule = true;
         foreach (var cts in active.Values.ToArray()) cts.Cancel();

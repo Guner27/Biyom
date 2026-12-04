@@ -71,7 +71,7 @@ public static partial class YoutubeTools
     private static VideoOption[] DescribeTracks(JsonElement[] formats, bool allowSourceQuality)
     {
         var tracks = formats.Select(f => new Track(Field(f, "format_id"), Field(f, "ext"), Field(f, "vcodec"), Field(f, "acodec"),
-            Field(f, "language"), (int)Number(f, "height"), Number(f, "fps"), Number(f, "filesize") is > 0 and var size ? size : Number(f, "filesize_approx")))
+            Field(f, "language"), (int)Number(f, "height"), Number(f, "fps"), ExactSize(f), Number(f, "filesize_approx")))
             .Where(t => TrackId.IsMatch(t.Id)).Reverse().ToArray();
         return new[] { "mkv", "mp4" }.SelectMany(container =>
         {
@@ -97,10 +97,14 @@ public static partial class YoutubeTools
         if (sound.Audio == "none") label.Add("Yalnızca görüntü");
         if (sound.Language.Length > 0)
             label.Add(sound.Language is "tr" or "tr-TR" ? "Türkçe ses" : "Ses " + Short(sound.Language));
-        if (video.Bytes > 0 && (audio is null || audio.Bytes > 0))
-            label.Add($"≈ {(video.Bytes + (audio?.Bytes ?? 0)) / 1048576:0.#} MB");
+        double videoBytes = video.ExactBytes ?? video.ApproximateBytes;
+        double audioBytes = audio is null ? 0 : audio.ExactBytes ?? audio.ApproximateBytes;
+        if (videoBytes > 0 && (audio is null || audioBytes > 0))
+            label.Add($"≈ {(videoBytes + audioBytes) / 1048576:0.#} MB");
+        // A video-only format with a selected audio track needs both exact lengths to replace a lookup.
+        long? exactBytes = audio is null ? video.ExactBytes : video.ExactBytes + audio.ExactBytes;
         return new(video.Height, string.Join(" · ", label), container, video.Id, audio?.Id ?? "",
-            Short(video.Video), video.Fps, Has(sound.Audio));
+            Short(video.Video), video.Fps, Has(sound.Audio), SourceBytes: exactBytes);
     }
 
     private static string CodecName(string codec) => codec.Split('.')[0].ToLowerInvariant() switch
@@ -121,5 +125,5 @@ public static partial class YoutubeTools
         value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
     private static double Number(JsonElement item, string key) => item.TryGetProperty(key, out var value) &&
         value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var n) ? n : 0;
-    private sealed record Track(string Id, string Ext, string Video, string Audio, string Language, int Height, double Fps, double Bytes);
+    private sealed record Track(string Id, string Ext, string Video, string Audio, string Language, int Height, double Fps, long? ExactBytes, double ApproximateBytes);
 }

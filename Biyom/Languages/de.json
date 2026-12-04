@@ -71,6 +71,8 @@
     "İndirilen": "Heruntergeladen",
     "İndirilen  ": "Heruntergeladen  ",
     "İndirme Ayrıntıları": "Downloaddetails",
+    "Onay penceresi açıkken dosyayı önceden indirmeye başla": "Download bei geöffnetem Bestätigungsfenster vorbereiten",
+    "Devam edilebilen tarayıcı dosyalarının ilk 4 MiB kadarını hazırlar.": "Lädt bis zu 4 MiB von fortsetzbaren Browserdownloads vor.",
     "İndirme başlayınca ilerleme penceresini aç": "Fortschrittsfenster beim Downloadstart öffnen",
     "İndirme tamamlandı": "Download abgeschlossen",
     "İndirme tamamlandı iletişim kutusunu göster": "Dialog nach Downloadabschluss anzeigen",

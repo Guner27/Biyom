@@ -5,7 +5,7 @@ using System.IO;
 
 namespace Biyom;
 
-public static class YoutubeDownload
+public static partial class YoutubeDownload
 {
     private static bool MissingFragment(string line) =>
         line.Contains("[download]", StringComparison.Ordinal) && line.Contains("Skipping fragment", StringComparison.OrdinalIgnoreCase) ||
@@ -20,6 +20,8 @@ public static class YoutubeDownload
 
     internal static async Task RunAsync(DownloadJob job, string root, CancellationToken token, Action checkpoint)
     {
+        using var preparation = job.YoutubePreparation;
+        job.YoutubePreparation = null;
         job.TransferEngine = "yt-dlp";
         job.EstimatedTotal = null;
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
@@ -31,7 +33,6 @@ public static class YoutubeDownload
         var selected = job.SelectedMediaTracks;
         if (selected is not null && (job.Container is not ("mkv" or "mp4") || !selected.IsValid))
             throw new InvalidDataException("Ses ve altyazı seçimi geçersiz.");
-        string format = YoutubeTools.FormatSelector(job.VideoHeight, job.Container, job.AudioBitrate, job.VideoId, job.AudioId);
         DownloadStorage.PrepareArtifacts(job);
         string work = DownloadStorage.YoutubeFolder(job);
         Directory.CreateDirectory(work);
@@ -43,26 +44,27 @@ public static class YoutubeDownload
         job.MediaPartLanes = [];
         job.StopSpeedMeasurement();
         SetStage("Kaynak bilgisi alınıyor");
-        (long? sourceBytes, long? mp3Bytes, YoutubeMusicInfo? music) estimate;
-        MediaTrackOption[] selectedAudio = [], selectedSubtitles = [];
-        using (var lookup = CancellationTokenSource.CreateLinkedTokenSource(token))
+        var estimate = (preparation is null ? null : await preparation.TakeAsync(token))
+            ?? await PrepareAsync(root, job, token);
+        long outputReserve;
+        try { outputReserve = ReserveSpace(estimate); }
+        catch (IOException) when (estimate.FromPanel)
         {
-            lookup.CancelAfter(TimeSpan.FromSeconds(45));
-            try
-            {
-                if (selected is not null)
-                    (format, selectedAudio, selectedSubtitles) = await YoutubeTools.ResolveExtraTracksAsync(root, job.Url, job.VideoHeight,
-                        job.VideoId, job.AudioId, selected, lookup.Token, job.StreamMime, job.SourcePage);
-                estimate = await YoutubeTools.EstimateSizeAsync(root, job.Url, format, job.AudioBitrate, lookup.Token, job.StreamMime,
-                    job.SourcePage, multiAudio: selected is not null);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            { throw new IOException("Medya boyutu sorgusu zaman aşımına uğradı. Devam Et ile yeniden deneyin."); }
+            estimate = await PrepareAsync(root, job, token);
+            outputReserve = ReserveSpace(estimate);
         }
-        long existing = DownloadStorage.WorkBytes(work);
-        long outputReserve = (estimate.mp3Bytes ?? estimate.sourceBytes) is long size ? checked(size + size / 20) : existing;
-        long sourceRemaining = Math.Max(0, (estimate.sourceBytes ?? 0) - existing);
-        DownloadStorage.RequireSpace(job.Folder, checked(sourceRemaining + outputReserve));
+        string format = estimate.Format;
+        var selectedAudio = estimate.Audio;
+        var selectedSubtitles = estimate.Subtitles;
+
+        long ReserveSpace(PreparedYoutubeSource source)
+        {
+            long existing = DownloadStorage.WorkBytes(work);
+            long reserve = (source.Mp3Bytes ?? source.SourceBytes) is long size ? checked(size + size / 20) : existing;
+            long sourceRemaining = Math.Max(0, (source.SourceBytes ?? 0) - existing);
+            DownloadStorage.RequireSpace(job.Folder, checked(sourceRemaining + reserve));
+            return reserve;
+        }
 
         // MPEG-2 MP3 audio tops out at 160 kbps. Use an MPEG-1 sample rate for the available MP3 bitrates.
         string intermediate = selected is null ? job.Container : "mkv";
@@ -82,11 +84,12 @@ public static class YoutubeDownload
             "--progress-template", "postprocess:BIYOM-POST:%(progress.postprocessor)s",
             "--print", "after_move:filepath", "-o", Path.Combine(work.Replace("%", "%%"), "video.%(ext)s"), "--", job.Url
         ];
+        token.ThrowIfCancellationRequested();
         using var process = Process.Start(YoutubeTools.StartInfo(root, args))!;
         using var cancel = token.Register(StopProcess);
         job.Status = "İndiriliyor";
         job.Error = "";
-        job.EstimatedTotal = estimate.sourceBytes;
+        job.EstimatedTotal = estimate.SourceBytes;
         SetStage(sourceAudio || job.Container == "mp3" ? "Ses indiriliyor" : "Medya indiriliyor");
         checkpoint();
 
@@ -115,7 +118,7 @@ public static class YoutubeDownload
                 !string.Equals(Path.GetExtension(result), "." + intermediate, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
-        if (estimate.music is { } music)
+        if (estimate.Music is { } music)
         {
             job.StopSpeedMeasurement();
             SetStage("Dosya hazırlanıyor", processing: true);
@@ -179,7 +182,7 @@ public static class YoutubeDownload
                 MediaTrackProgress.ParseBytes(values[6]) ?? previous?.FragmentIndex ?? 0;
             tracks[trackId] = new(label, received, total, finished, fragmentIndex, fragmentCount, approximate);
             bool allTracksPresent = tracks.Count > 1 || !videoOnly && !audioOnly || job.Container == "mp3";
-            job.UpdateMediaProgress(tracks.Values.ToArray(), allTracksPresent, estimate.sourceBytes);
+            job.UpdateMediaProgress(tracks.Values.ToArray(), allTracksPresent, estimate.SourceBytes);
             // The first report for a track can include bytes resumed from disk.
             if (previous is null) job.BeginSpeedMeasurement();
             else job.SampleSpeed();

@@ -51,9 +51,33 @@ async function streamPage(tabId,frameId,documentId,fallback) {
   return httpFileUrl(frame?.url || fallback)?.href || '';
 }
 
+function streamInspection(source,sourcePage,provider) {
+  return {action:'inspect-stream',url:source.url,mime:source.mime,sourcePage,...(provider?{provider}:{})};
+}
+
 function streamFormats(scope,source,sourcePage,foreground,provider) {
-  return quality.get(scope.slice(PREFIX.length),{action:'inspect-stream',url:source.url,
-    mime:source.mime,sourcePage,...(provider?{provider}:{})},foreground);
+  return quality.get(scope.slice(PREFIX.length),streamInspection(source,sourcePage,provider),foreground);
+}
+
+function sourceEstimate(entry,selection) {
+  if (!entry) return null;
+  const {result,observedAt}=entry;
+  let sourceBytes, durationSeconds, music;
+  if (selection.container==='mp3') {
+    if (!result.audioBitrates?.includes(selection.audioBitrate)) return null;
+    sourceBytes=result.mp3SourceBytes;
+    durationSeconds=result.durationSeconds;
+    music=result.music || undefined;
+    if (!Number.isFinite(durationSeconds) || durationSeconds<=0) return null;
+  } else if (['m4a','webm'].includes(selection.container)) {
+    sourceBytes=result.sourceAudio?.find(option=>option.container===selection.container &&
+      option.audioId===selection.audioId)?.bytes;
+  } else if (selection.videoId) {
+    sourceBytes=result.options?.find(option=>option.height===selection.height &&
+      option.container===selection.container && option.videoId===selection.videoId &&
+      (option.audioId || '')===selection.audioId)?.sourceBytes;
+  }
+  return Number.isSafeInteger(sourceBytes) && sourceBytes>0 ? {sourceBytes,observedAt,durationSeconds,music} : null;
 }
 
 async function prepareStream(details,media,scope) {
@@ -533,9 +557,16 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       const title=String(message.title||'video')+(separate && message.trackLabel?' · '+String(message.trackLabel).slice(0,64):'');
       const music = !stream && message.container==='mp3' && AkisMedia.musicPage(url) && message.music
         ? AkisMedia.musicInfo(null,message.music) : null;
+      let estimate;
+      if (!mediaTracks && !streamKey && !hlsSelection) {
+        const entry = stream
+          ? await quality.peek(scope.slice(PREFIX.length),streamInspection(source,context.sourcePage,'yt-dlp'))
+          : await quality.peek((popup ? message.tabId : sender.tab.id)+':youtube',{action:'inspect-youtube',url});
+        estimate=sourceEstimate(entry,{container:message.container,height,audioBitrate,videoId,audioId});
+      }
       return native({action:stream?'download-stream':'download-youtube',url,title:title.slice(0,512),
         requestId:crypto.randomUUID(),height,container:message.container,audioBitrate,videoId,audioId,
-        ...context,...hlsSelection,...(streamKey?{streamKey}:{}),...(mediaTracks?{mediaTracks}:{}),...(music?{music}:{})});
+        ...context,...hlsSelection,...(streamKey?{streamKey}:{}),...(mediaTracks?{mediaTracks}:{}),...(music?{music}:{}),...(estimate?{sourceEstimate:estimate}:{})});
     }
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);

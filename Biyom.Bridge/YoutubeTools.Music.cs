@@ -6,7 +6,7 @@ public sealed record YoutubeSourceAudio(string Container, string AudioId, string
 public sealed record YoutubeMusicInfo(string Title, string Artist, string Album, int Year, string Artwork)
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    internal bool IsValid => ValidText(Title) && ValidText(Artist) && ValidText(Album) &&
+    public bool IsValid => ValidText(Title) && ValidText(Artist) && ValidText(Album) &&
         (Year == 0 || Year is >= 1000 and <= 9999) && Artwork is not null &&
         (Artwork.Length == 0 || YoutubeTools.MusicArtworkUri(Artwork) is not null);
 
@@ -40,7 +40,7 @@ public static partial class YoutubeTools
             .DistinctBy(format => Field(format, "ext"))
             .Select(format => new YoutubeSourceAudio(Field(format, "ext"), Field(format, "format_id"),
                 CodecName(Field(format, "acodec")), BoundedInt(Number(format, "abr"), 10000),
-                Number(format, "filesize") is > 0 and < long.MaxValue and var bytes ? (long)bytes : null)).ToArray();
+                ExactSize(format))).ToArray();
 
         return new([], available.Any(format => Has(Field(format, "acodec"))) ? [..Mp3Bitrates] : [],
             SourceAudio: original, Music: ReadMusicInfo(root));
