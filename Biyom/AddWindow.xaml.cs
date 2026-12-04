@@ -18,6 +18,7 @@ public partial class AddWindow : Window
     private readonly string requiredExtension;
     private readonly string formatDescription;
     private readonly bool image;
+    private readonly string? suggestedCategory;
     private readonly bool browserImage;
     private readonly bool allowLiveRecording;
     private readonly string sourcePage;
@@ -36,7 +37,7 @@ public partial class AddWindow : Window
                 ? safe : DownloadEngine.SafeName(Path.GetFileNameWithoutExtension(safe) + extension);
         }
     }
-    public string? SelectedCategory => categoryEdited ? CategoryBox.SelectedItem as string : image ? "Görüntü" : null;
+    public string? SelectedCategory => categoryEdited ? CategoryBox.SelectedItem as string : suggestedCategory;
     public bool RememberCategoryFolder => RememberFolderBox.IsChecked == true;
     public string QueueName { get; }
     public bool StartNow { get; private set; }
@@ -47,7 +48,7 @@ public partial class AddWindow : Window
     internal AddWindow(DownloadEngine engine, DownloadPreferences preferences, string defaultFolder, string queue,
         string address = "", string name = "", string cookie = "", bool replacement = false, string requiredExtension = "",
         string formatDescription = "", bool image = false, string sourcePage = "", long browserImageBytes = 0,
-        bool allowLiveRecording = false)
+        bool allowLiveRecording = false, string? suggestedCategory = null)
     {
         this.engine = engine;
         this.preferences = preferences;
@@ -57,6 +58,7 @@ public partial class AddWindow : Window
         this.requiredExtension = requiredExtension;
         this.formatDescription = formatDescription;
         this.image = image;
+        this.suggestedCategory = image ? "Görüntü" : suggestedCategory;
         browserImage = browserImageBytes > 0;
         this.sourcePage = sourcePage;
         this.allowLiveRecording = allowLiveRecording;

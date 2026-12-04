@@ -7,6 +7,34 @@ if (args.Length == 1 && args[0] is "--version" or "-version")
     return;
 }
 
+if (args.Any(arg => arg == "https://music.youtube.com/watch?v=BiyomSong01"))
+{
+    if (args.Contains("--dump-single-json"))
+    {
+        Console.WriteLine("""
+            {"track":"Parça","artist":"Sanatçı","album":"Albüm","release_year":2024,
+             "thumbnail":"https://lh3.googleusercontent.com/cover","filesize":64,
+             "formats":[
+                {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":129},
+                {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","abr":131}]}
+            """);
+        return;
+    }
+    var selector = args[Array.IndexOf(args, "-f") + 1];
+    var output = selector switch
+    {
+        """ba[format_id="140"][ext=m4a]""" => (Extension: "m4a", Id: "140"),
+        """ba[format_id="251"][ext=webm]""" => (Extension: "webm", Id: "251"),
+        _ => throw new Exception("Invalid original audio selector.")
+    };
+    if (args.Any(arg => arg is "--extract-audio" or "--merge-output-format" or "--remux-video") ||
+        args[Array.IndexOf(args, "--fixup") + 1] != "never")
+        throw new Exception("Original audio must go through without conversion.");
+    var pathToAudio = args[Array.IndexOf(args, "-o") + 1].Replace("%(ext)s", output.Extension);
+    await File.WriteAllTextAsync(pathToAudio, "ORIGINAL-AUDIO-" + output.Id);
+    Console.WriteLine(pathToAudio);
+    return;
+}
 bool selectedTracks = args.Any(arg => arg.EndsWith("v=BiyomSubs01", StringComparison.Ordinal) || arg.EndsWith("v=BiyomSubs02", StringComparison.Ordinal));
 if (selectedTracks)
 {
@@ -66,7 +94,7 @@ var result = "FAKE-MERGE-TEST-ONLY";
 if (audio)
 {
     string bitrate = args[Array.IndexOf(args, "--audio-quality") + 1];
-    if (format != "mp3" || bitrate is not ("320K" or "256K") || args[Array.IndexOf(args, "-f") + 1] != "ba/b" ||
+    if (format != "mp3" || bitrate is not ("320K" or "256K" or "128K") || args[Array.IndexOf(args, "-f") + 1] != "ba/b" ||
         args[Array.IndexOf(args, "--postprocessor-args") + 1] != "ExtractAudio+ffmpeg_o:-ar 48000" || args.Contains("--remux-video"))
         throw new Exception("Invalid audio arguments.");
     result = "FAKE-MP3-TEST-ONLY-" + bitrate;

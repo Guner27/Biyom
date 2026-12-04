@@ -6,8 +6,9 @@ using System.Text.Json;
 
 namespace Biyom.Bridge;
 
-public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "", int SubtitleBytes = 0);
-public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null, string? ProviderDiagnostic = null);
+public sealed record BrowserRequest(string Action, string Url = "", string Title = "", string Mime = "", string RequestId = "", int Height = 0, string Container = "mkv", string FileName = "", string SourcePage = "", string Cookie = "", string[]? Links = null, int AudioBitrate = 0, string VideoId = "", string AudioId = "", string Referer = "", string HlsVideoPlaylist = "", string HlsAudioPlaylist = "", string StreamKey = "", int ImageLength = 0, MediaSelection? MediaTracks = null, string Provider = "", int SubtitleBytes = 0, YoutubeMusicInfo? Music = null);
+public sealed record BridgeReply(bool Ok, string Message, string? JobId = null, VideoOption[]? Options = null, int[]? AudioBitrates = null, MediaTrackGroup[]? TrackGroups = null, string? ProviderDiagnostic = null,
+    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null);
 public sealed record VideoOption(int Height, string Label, string Container = "", string VideoId = "", string AudioId = "", string VideoCodec = "", double FrameRate = 0, bool HasAudio = true, string StreamKey = "", string TrackGroup = "", string DefaultAudio = "");
 
 public static class Protocol
@@ -39,6 +40,9 @@ public static class Protocol
     }
     public static void Validate(BrowserRequest request)
     {
+        if (request.Music is { } music && (request.Action != "download-youtube" || request.Container != "mp3" ||
+            !YoutubeTools.IsMusicPage(request.Url) || !music.IsValid))
+            throw new ArgumentException("MP3 parça bilgileri geçersiz.");
         if (request.Referer != "" &&
             (request.Action != "download" || request.Mime != "video/mp4" ||
              !TryFileUri(request.Referer, out var referer) || !TryFileUri(request.Url, out var targetUri) ||
@@ -93,10 +97,14 @@ public static class Protocol
                 throw new ArgumentException("Geçerli bir YouTube video sayfası veya HLS/DASH manifesti gerekiyor.");
             if (stream && (request.Cookie != "" || request.SourcePage != "" && !TryFileUri(request.SourcePage, out _)))
                 throw new ArgumentException("Yayın sayfası geçersiz.");
+            bool validQuality = YoutubeTools.IsSourceAudio(request.Container)
+                ? request.Action == "download-youtube" && YoutubeTools.IsMusicPage(request.Url) &&
+                  YoutubeTools.ValidSourceAudio(request.Height, request.Container, request.AudioBitrate, request.VideoId, request.AudioId)
+                : (standalone ? request.Height is >= 0 and <= 8640 :
+                      YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate, allowSourceQuality: stream)) &&
+                  YoutubeTools.ValidTracks(request.VideoId, request.AudioId, request.AudioBitrate);
             if (request.Action is "download-youtube" or "download-stream" &&
-                (!(standalone ? request.Height is >= 0 and <= 8640 :
-                      YoutubeTools.IsOutputSelection(request.Height, request.Container, request.AudioBitrate, allowSourceQuality: stream)) ||
-                 !YoutubeTools.ValidTracks(request.VideoId, request.AudioId, request.AudioBitrate) ||
+                (!validQuality ||
                  (stream && (request.VideoId.Length == 0 && !hlsSelection && !localSelection || request.AudioBitrate != 0)) ||
                  !Guid.TryParse(request.RequestId,out _) || request.Title is null || request.Title.Length>512))
                 throw new ArgumentException("Medya kalite seçimi geçersiz.");

@@ -4,16 +4,17 @@ using System.Text.RegularExpressions;
 
 namespace Biyom.Bridge;
 
-public sealed record YoutubeOptions(VideoOption[] Video, int[] AudioBitrates, MediaTrackGroup[]? TrackGroups = null);
+public sealed record YoutubeOptions(VideoOption[] Video, int[] AudioBitrates, MediaTrackGroup[]? TrackGroups = null,
+    YoutubeSourceAudio[]? SourceAudio = null, YoutubeMusicInfo? Music = null);
 
 public static partial class YoutubeTools
 {
-    private static readonly int[] Mp3Bitrates = [320, 256];
+    private static readonly int[] Mp3Bitrates = [320, 256, 128];
 
     public static bool IsVideoPage(string? value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme!="https" || uri.UserInfo.Length>0) return false;
-        if (uri.Host is not ("www.youtube.com" or "youtube.com" or "m.youtube.com")) return false;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme!="https" || !uri.IsDefaultPort || uri.UserInfo.Length>0) return false;
+        if (uri.Host is not ("www.youtube.com" or "youtube.com" or "m.youtube.com" or "music.youtube.com")) return false;
         return uri.AbsolutePath=="/watch" && Regex.IsMatch(uri.Query, @"(?:^\?|&)v=[A-Za-z0-9_-]{11}(?:&|$)");
     }
     public static string Tool(string root, string name)
@@ -34,7 +35,7 @@ public static partial class YoutubeTools
         foreach(var arg in arguments)start.ArgumentList.Add(arg);
         return start;
     }
-    public static YoutubeOptions ParseOptions(string json, bool allowSourceQuality = false)
+    public static YoutubeOptions ParseOptions(string json, bool allowSourceQuality = false, bool music = false)
     {
         using var document=JsonDocument.Parse(json);
         var root=document.RootElement;
@@ -42,6 +43,7 @@ public static partial class YoutubeTools
         if(!root.TryGetProperty("formats",out var formats)) return new([], []);
         var available = formats.EnumerateArray()
             .Where(f => !f.TryGetProperty("has_drm", out var drm) || drm.ValueKind != JsonValueKind.True).ToArray();
+        if (music) return DescribeMusic(root, available);
         var video = available.Where(f => HasCodec(f, "vcodec"))
             .Select(f=>f.TryGetProperty("height",out var height)&&height.TryGetInt32(out var number)?number:0)
             .Where(h=>h>0&&h<=8640).Distinct().OrderByDescending(h=>h).Take(32)
@@ -66,13 +68,14 @@ public static partial class YoutubeTools
     }
 
     public static async Task<YoutubeOptions> InspectAsync(string root, string url, CancellationToken token, string manifest = "", string sourcePage = "")
-        => ParseOptions(await ReadInfoAsync(root, url, token, manifest: manifest, sourcePage: sourcePage), manifest.Length > 0);
+        => ParseOptions(await ReadInfoAsync(root, url, token, manifest: manifest, sourcePage: sourcePage), manifest.Length > 0, IsMusicPage(url));
 
-    public static async Task<(long? SourceBytes, long? Mp3Bytes)> EstimateSizeAsync(
+    public static async Task<(long? SourceBytes, long? Mp3Bytes, YoutubeMusicInfo? Music)> EstimateSizeAsync(
         string root, string url, string format, int audioBitrate, CancellationToken token, string manifest = "", string sourcePage = "", bool multiAudio = false)
     {
         using var document = JsonDocument.Parse(await ReadInfoAsync(root, url, token, format, manifest, sourcePage, multiAudio));
         var video = document.RootElement;
+        var music = audioBitrate > 0 && IsMusicPage(url) ? ReadMusicInfo(video) : null;
         long? mp3Bytes = audioBitrate > 0 && video.TryGetProperty("duration", out var duration) &&
             duration.ValueKind == JsonValueKind.Number && duration.TryGetDouble(out double seconds) && seconds > 0 && double.IsFinite(seconds)
             ? checked((long)Math.Ceiling(seconds * audioBitrate * 125)) : null;
@@ -82,12 +85,12 @@ public static partial class YoutubeTools
             foreach (var part in parts.EnumerateArray())
             {
                 long? size = SizeOf(part);
-                if (size is null) return (null, mp3Bytes);
+                if (size is null) return (null, mp3Bytes, music);
                 sum = checked(sum + size.Value);
             }
-            return (sum > 0 ? sum : null, mp3Bytes);
+            return (sum > 0 ? sum : null, mp3Bytes, music);
         }
-        return (SizeOf(video), mp3Bytes);
+        return (SizeOf(video), mp3Bytes, music);
 
         static long? SizeOf(JsonElement item)
         {
@@ -130,6 +133,8 @@ public static partial class YoutubeTools
 
     public static string FormatSelector(int height, string container, int audioBitrate = 0, string videoId = "", string audioId = "")
     {
+        if (ValidSourceAudio(height, container, audioBitrate, videoId, audioId))
+            return $"ba[format_id=\"{audioId}\"][ext={container}]";
         if (!IsOutputSelection(height, container, audioBitrate, allowSourceQuality: videoId is { Length: > 0 }) || !ValidTracks(videoId, audioId, audioBitrate))
             throw new ArgumentException("Kalite seçimi geçersiz.");
         if (videoId.Length > 0)

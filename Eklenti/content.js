@@ -2,6 +2,7 @@
   'use strict';
   if (globalThis.biyomOverlay) { globalThis.biyomOverlay.scan(); return; }
   const overlays = new Map();
+  const musicSite = AkisMedia.musicHost(location.href);
   const dismissedVideos = new WeakSet();
   let appearance;
   let stopped = false, scheduled = false;
@@ -21,6 +22,11 @@
     .panel>*{flex-shrink:0}
     .preview{margin:0;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:var(--section)}
     .preview img,.preview canvas{display:block;width:100%;height:100%;object-fit:cover}
+    .music-heading{display:flex;align-items:flex-start;gap:12px}
+    .music-heading .preview{width:68px;flex:0 0 68px;aspect-ratio:1}
+    .music-heading .intro{flex:1;min-width:0}
+    .music-meta{color:var(--muted);font-size:12px;margin:4px 0 0}
+    .music-meta:empty{display:none}
     .intro{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
     .title{font-size:15px;line-height:1.3;font-weight:650;margin:1px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .close{flex:none;width:26px;height:26px;font-size:18px;line-height:1;background:var(--field);border:1px solid var(--line);border-radius:8px}
@@ -54,6 +60,7 @@
   }
   function add(video) {
     if (overlays.has(video)) return;
+    const music = musicSite && video === document.documentElement;
     const host = document.createElement('akis-download-overlay');
     for (const [property,value] of Object.entries({
       all:'initial',position:'fixed','z-index':'2147483647','pointer-events':'none',display:'block',
@@ -75,7 +82,8 @@
     cross.className = 'biyom-video-cross';
     cross.setAttribute('aria-hidden','true');
     hideTrigger.append(cross);
-    hideTrigger.title = 'Bu videodaki Biyom düğmesini sayfa yenilenene kadar gizle';
+    hideTrigger.title = music ? 'YouTube Music’te Biyom düğmesini sayfa yenilenene kadar gizle'
+      : 'Bu videodaki Biyom düğmesini sayfa yenilenene kadar gizle';
     hideTrigger.setAttribute('aria-label',hideTrigger.title);
     const toolbar = document.createElement('div');
     toolbar.className = 'toolbar biyom-video-button';
@@ -84,7 +92,7 @@
     panel.setAttribute('aria-labelledby','video-title');
     button.setAttribute('aria-controls',panel.id);
     shadow.append(toolbar,panel);
-    const item = {host,toolbar,label,panel,video,busy:false,open:false,epoch:0,refreshing:false,lastKey:''};
+    const item = {host,toolbar,label,panel,music,busy:false,open:false,epoch:0,refreshing:false,lastKey:''};
     applyAppearance(item);
     panel.hidden=true;
     function close(refocus=false) {
@@ -105,14 +113,34 @@
     const frame=document.createElement('canvas');frame.width=384;frame.height=216;frame.hidden=true;
     preview.append(image,frame);
     image.addEventListener('load',()=>{ if(frame.hidden)preview.hidden=false; });
-    image.addEventListener('error',()=>{ if(frame.hidden)preview.hidden=true; });
+    image.addEventListener('error',()=>{
+      const fallback=music && item.track ? 'https://i.ytimg.com/vi/'+item.track.id+'/mqdefault.jpg' : '';
+      if (fallback && image.src!==fallback) image.src=fallback;
+      else if(frame.hidden)preview.hidden=true;
+    });
     const intro=document.createElement('header');intro.className='intro';
     const title=document.createElement('h2');title.id='video-title';title.className='title';
     const dismiss=document.createElement('button');dismiss.className='close';dismiss.type='button';
     dismiss.textContent='×';dismiss.setAttribute('aria-label','İndirme seçeneklerini kapat');
     dismiss.addEventListener('click',event=>{ if(event.isTrusted)close(true); });
-    intro.append(title,dismiss);
+    const musicMeta=document.createElement('p');musicMeta.className='music-meta';
+    const info=document.createElement('div');
+    info.append(title,musicMeta);
+    intro.append(music ? info : title,dismiss);
     function updatePreview() {
+      if (music) {
+        const track=item.track;
+        const details=AkisMedia.musicInfo(track,item.musicInfo);
+        title.textContent=details.title || 'YouTube Music';
+        musicMeta.textContent=[details.artist,details.album,details.year].filter(Boolean).join(' · ');
+        const poster=track ? details.artwork ||
+          'https://i.ytimg.com/vi/'+track.id+'/mqdefault.jpg' : '';
+        if (poster===item.artwork) return;
+        item.artwork=poster;preview.hidden=true;image.alt='Albüm kapağı';
+        if (poster) image.src=poster;
+        else image.removeAttribute('src');
+        return;
+      }
       title.textContent=mediaTitle(video);
       if(video.readyState>=2 && video.videoWidth && video.videoHeight) {
         try {
@@ -148,10 +176,41 @@
     const choices=document.createElement('div');
     const status=document.createElement('div');status.className='status';status.setAttribute('role','status');
     const cards=AkisMediaCards.createList(choices,{send,onDownload:download,onUpdate:schedule,
-      preferredFormat:AkisMedia.youtubePage(location.href)?'mkv':'mp4'});
-    panel.replaceChildren(preview,intro,choices,status);
+      preferredFormat:AkisMedia.youtubePage(location.href)?'mkv':'mp4',
+      onMusicInfo:(url,details)=>{
+        if (item.track?.url===url) { item.musicInfo=details; updatePreview(); }
+      }});
+    if (music) {
+      const header=document.createElement('div');header.className='music-heading';
+      header.append(preview,intro);panel.replaceChildren(header,choices,status);
+    } else panel.replaceChildren(preview,intro,choices,status);
+
+    async function refreshMusic() {
+      if (item.refreshing || dismissedVideos.has(video)) return;
+      item.refreshing=true;
+      try {
+        const result=await send({type:'AKIS_YOUTUBE_MUSIC_CURRENT',previous:item.track?.url});
+        if (!result?.ok) return;
+        const next=result.music;
+        if (item.track?.url!==next?.url) {
+          item.musicInfo=null;
+          item.lastKey='';
+          status.textContent='';
+          cards.reset(next ? 'Kaliteler hazırlanıyor…' : '');
+          if (!next) close();
+        }
+        item.track=next;
+        if (!item.open) return;
+        updatePreview();
+        if (next && item.lastKey!==next.url) {
+          item.lastKey=next.url;
+          cards.setSources([{youtube:true,music:true,url:next.url}]);
+        }
+      } finally { item.refreshing=false;schedule(); }
+    }
 
     async function refresh() {
+      if (music) return refreshMusic();
       if (!item.open || item.busy || item.refreshing) return;
       const page=AkisMedia.youtubePage(location.href);
       const selected=sources(video);
@@ -198,7 +257,8 @@
     }
     item.refresh=refresh;
     overlays.set(video,item);
-    captionsChanged();
+    if (music) void refreshMusic();
+    else captionsChanged();
 
     async function download(request,button,event) {
       if (!event.isTrusted || item.busy) return;
@@ -206,8 +266,11 @@
       event.stopPropagation();
       item.busy=true;button.disabled=true;status.textContent="Biyom'a gönderiliyor…";
       try {
-        const result=await send({...request,title:mediaTitle(video)});
-        if (item.open) status.textContent=result?.message||'Aktarım yanıtı alınamadı.';
+        const details=music ? AkisMedia.musicInfo(item.track,item.musicInfo) : null;
+        const musicTag=details && request.container==='mp3' ? {...details,artwork:details.artwork || item.artwork} : null;
+        const result=await send({...request,title:details ? details.title || 'Müzik' : mediaTitle(video),
+          ...(musicTag ? {music:musicTag} : {})});
+        if (item.open && (!music || request.url===item.track?.url)) status.textContent=result?.message||'Aktarım yanıtı alınamadı.';
       } finally { item.busy=false;button.disabled=false; }
     }
     button.setAttribute('aria-expanded','false');
@@ -230,6 +293,14 @@
     };
     const observer = new ResizeObserver(schedule); observer.observe(video); item.observer=observer;
   }
+  function musicAnchor() {
+    const candidates=document.querySelectorAll('ytmusic-player-page #player, ytmusic-player-page #song-image, ytmusic-player-bar, ytmusic-miniplayer, ytmusic-wiz-player-controls');
+    return [...candidates].find(element => {
+      const rect=element.getBoundingClientRect();
+      return rect.width>=120 && rect.height>=20 && rect.bottom>0 && rect.top<innerHeight &&
+        getComputedStyle(element).visibility==='visible' && (!document.fullscreenElement || document.fullscreenElement.contains(element));
+    });
+  }
   function layout() {
     scheduled=false;
     if (stopped) return;
@@ -237,11 +308,12 @@
     const youtube = AkisMedia.youtubePage(location.href);
     for (const [video,item] of overlays) {
       if (!video.isConnected) { item.observer.disconnect(); item.cleanup(); item.host.remove(); overlays.delete(video); continue; }
-      if (dismissedVideos.has(video)) { item.host.style.setProperty('display','none','important'); continue; }
-      const player = youtube ? video.closest('.html5-video-player, #movie_player') : null;
+      if (dismissedVideos.has(video) || item.music && !item.track) { item.host.style.setProperty('display','none','important'); continue; }
+      const player = item.music ? musicAnchor() : youtube ? video.closest('.html5-video-player, #movie_player') : null;
       const playerRect = player?.getBoundingClientRect();
-      const rect = playerRect?.width >= 180 && playerRect.height >= 100 ? playerRect : video.getBoundingClientRect();
-      const hidden = rect.width<180 || rect.height<100 || rect.bottom<=0 || rect.top>=innerHeight || rect.right<=0 || rect.left>=innerWidth || (fullscreen && !fullscreen.contains(video));
+      const rect = item.music ? playerRect : playerRect?.width >= 180 && playerRect.height >= 100 ? playerRect : video.getBoundingClientRect();
+      const hidden = !rect || !item.music && (rect.width<180 || rect.height<100 || fullscreen && !fullscreen.contains(video)) ||
+        rect.bottom<=0 || rect.top>=innerHeight || rect.right<=0 || rect.left>=innerWidth;
       if (hidden) { item.host.style.setProperty('display','none','important'); continue; }
       // The browser's native video fullscreen surface cannot contain an HTML overlay.
       if (fullscreen === video) { item.host.style.setProperty('display','none','important'); continue; }
@@ -281,6 +353,10 @@
     if (overlays.size) schedule();
   });
   function scan() {
+    if (musicSite) {
+      if (window===window.top) add(document.documentElement);
+      schedule();return;
+    }
     document.querySelectorAll('video').forEach(add);
     // Some players render in an open shadow tree.
     function visit(root) {
@@ -296,6 +372,8 @@
   addEventListener('scroll',schedule,true); addEventListener('resize',schedule);
   document.addEventListener('fullscreenchange',schedule);
   document.addEventListener('loadedmetadata',schedule,true);
+  if (musicSite && window===window.top)
+    document.addEventListener('playing',()=>overlays.forEach(item=>void item.refresh()),true);
   chrome.runtime.onMessage.addListener(message => { if (message?.type==='AKIS_MEDIA_CHANGED') {overlays.forEach(item=>void item.refresh());schedule();} });
   const interval = setInterval(()=>{scan();overlays.forEach(item=>void item.refresh());},1500);
   document.addEventListener('keydown',event=>{

@@ -21,6 +21,8 @@ try
         string root = Path.GetDirectoryName(executable)!;
         VideoOption[] video = [];
         int[] audio = [];
+        YoutubeSourceAudio[]? sourceAudio = null;
+        YoutubeMusicInfo? music = null;
         MediaTrackGroup[]? trackGroups = null;
         string? providerDiagnostic = null;
         if (stream && request.Provider != "yt-dlp")
@@ -52,12 +54,17 @@ try
         {
             var options = await YoutubeTools.InspectAsync(root, request.Url, timeout.Token, stream ? request.Mime : "", request.SourcePage);
             video = stream ? options.Video.Where(option => option.VideoId.Length > 0).ToArray() : options.Video;
-            if (!stream) audio = options.AudioBitrates;
+            if (!stream)
+            {
+                audio = options.AudioBitrates;
+                sourceAudio = options.SourceAudio;
+                music = options.Music;
+            }
             trackGroups = options.TrackGroups;
         }
-        bool found = video.Length > 0 || audio.Length > 0;
+        bool found = video.Length > 0 || audio.Length > 0 || sourceAudio is { Length: > 0 };
         reply = new(found, found ? "Kaliteler bulundu." : "İndirilebilir ses veya görüntü kalitesi bulunamadı.",
-            Options: video, AudioBitrates: audio, TrackGroups: trackGroups,
+            Options: video, AudioBitrates: audio, TrackGroups: trackGroups, SourceAudio: sourceAudio, Music: music,
             ProviderDiagnostic: request.Provider == "biyom" && !found ? providerDiagnostic ?? "Yayın listesinde Biyom’un kullanabileceği kalite bulunamadı." : null);
         while (reply.TrackGroups is { Length: > 0 } groups &&
             JsonSerializer.SerializeToUtf8Bytes(reply, Protocol.Json).Length > Protocol.MaxMessage)

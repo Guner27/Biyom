@@ -187,7 +187,7 @@ public partial class MainWindow
             Youtube = original.Youtube, Container = original.Container, StreamMime = original.StreamMime, RecordingSeconds = original.RecordingSeconds,
             SubtitleFormat = original.SubtitleFormat, SubtitleBytes = original.SubtitleBytes, VideoHeight = original.VideoHeight,
             VideoId = original.VideoId, AudioId = original.AudioId, AudioBitrate = original.AudioBitrate,
-            SelectedMediaTracks = original.SelectedMediaTracks,
+            SelectedMediaTracks = original.SelectedMediaTracks, Music = original.Music,
             StreamKey = original.StreamKey, HlsVideoPlaylist = original.HlsVideoPlaylist, HlsAudioPlaylist = original.HlsAudioPlaylist,
             SpeedLimitKiB = original.SpeedLimitKiB, ConnectionLimit = original.ConnectionLimit,
             Status = needsNewSession ? "Bekletiliyor" : "Kuyrukta"

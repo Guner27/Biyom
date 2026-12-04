@@ -25,7 +25,7 @@ Tamamlanan yeteneklerin arayüzdeki erişim yolları ve ayarları [Skills.md](Sk
 
 ## 3. Medya ve günlük kullanım
 
-- [x] **15. YouTube’dan MP3 indirme.** Kalite menüsünde **MP3 · 320 kbps** ve **MP3 · 256 kbps** seçenekleri yt-dlp ve FFmpeg ile MP3 üretir. Bunlar çıktı bit hızıdır. Kaynak sesin kalitesi düşükse yeniden kodlama ayrıntıyı artırmaz.
+- [x] **15. YouTube’dan MP3 indirme.** Kalite menüsünde **MP3 · 320 kbps**, **MP3 · 256 kbps** ve **MP3 · 128 kbps** seçenekleri yt-dlp ve FFmpeg ile MP3 üretir. Bunlar çıktı bit hızıdır. Kaynak sesin kalitesi düşükse yeniden kodlama ayrıntıyı artırmaz.
 - [x] **16. Video seçeneklerini genişletme.** Çözünürlük, MKV ve MP4 seçeneklerine FPS, codec, ses dili ve mevcutsa tahmini dosya boyutu ekle.
 - [x] **17. Diğer sitelerde video desteği.** Desteklenen HLS ve DASH yayınlarında kalite seçimi ve ayrı ses ile görüntüyü birleştirme desteği geliştir.
 - [x] **18. Medya indirme aşamaları.** Kaynak bilgisi alınıyor, görüntü indiriliyor, ses indiriliyor, birleştiriliyor ve MP3 oluşturuluyor gibi durumları ayrı göster.

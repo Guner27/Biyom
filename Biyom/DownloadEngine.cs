@@ -28,6 +28,8 @@ public sealed class DownloadJob : INotifyPropertyChanged
     public bool Youtube { get; set; }
     public int VideoHeight { get; set; }
     public int AudioBitrate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Biyom.Bridge.YoutubeMusicInfo? Music { get; set; }
     public string StreamMime { get; set; } = "";
     public string VideoId { get; set; } = "";
     public string AudioId { get; set; } = "";

@@ -301,7 +301,7 @@ class CDP {
    }
   });
   await page.send('Fetch.enable',{patterns:[{urlPattern:'https://www.youtube.com/*'},{urlPattern:'https://i.ytimg.com/*'}]});
-  await worker.eval("native=async request=>{__akisReceived.push({request});return request.action==='inspect-youtube'?{ok:true,options:[{height:1080,label:'1080p · 60 FPS · avc1'},{height:720,label:'720p · 30 FPS · avc1'}],audioBitrates:[320,256]}:{ok:true,message:'Dosya eklendi.'};}");
+  await worker.eval("native=async request=>{__akisReceived.push({request});return request.action==='inspect-youtube'?{ok:true,options:[{height:1080,label:'1080p · 60 FPS · avc1'},{height:720,label:'720p · 30 FPS · avc1'}],audioBitrates:[320,256,128]}:{ok:true,message:'Dosya eklendi.'};}");
   await page.send('Page.bringToFront');
   await page.send('Page.navigate',{url:youtube});
   await waitUntil(page,"!!document.querySelector('akis-download-overlay')?.shadowRoot?.querySelector('button')");
@@ -309,22 +309,22 @@ class CDP {
     'YouTube CSP altında Biyom düğmesinin görünümü kayboldu.');
   await clickAt(overlayButton);
   const panel="document.querySelector('akis-download-overlay').shadowRoot";
-  await waitUntil(page,`${panel}.querySelectorAll('.choice').length===4 && !${panel}.querySelector('.preview').hidden`);
+  await waitUntil(page,`${panel}.querySelectorAll('.choice').length===5 && !${panel}.querySelector('.preview').hidden`);
   assert.equal(await page.eval(`${panel}.querySelector('.title').textContent`),'Dağ yolları');
   assert.deepEqual(await page.eval(`[...${panel}.querySelectorAll('.group-title')].map(title=>title.textContent)`),['Video','Ses']);
   await page.eval(`(()=>{const select=${panel}.querySelector('select');select.value='mp4';select.dispatchEvent(new Event('change'));})()`);
-  assert.deepEqual(await page.eval(`[...${panel}.querySelectorAll('.choice .badge')].map(badge=>badge.textContent)`),['MP4','MP4','MP3','MP3']);
+  assert.deepEqual(await page.eval(`[...${panel}.querySelectorAll('.choice .badge')].map(badge=>badge.textContent)`),['MP4','MP4','MP3','MP3','MP3']);
   const previewShot=await page.send('Page.captureScreenshot',{format:'png'});
   fs.writeFileSync(path.join(profile,'biyom-video-menu.png'),Buffer.from(previewShot.data,'base64'));
   console.log('PASS Menü önizlemesi, temiz başlık, video ve ses grupları ile biçim rozetleri');
-  for(const [index,bitrate] of [320,256].entries()){
+  for(const [index,bitrate] of [320,256,128].entries()){
    await clickAt(`${panel}.querySelectorAll('[data-output=audio]')[${index}]`);
    await waitUntil(worker,`__akisReceived.some(item=>item.request.action==='download-youtube' && item.request.container==='mp3' && item.request.height===0 && item.request.audioBitrate===${bitrate})`);
    await waitUntil(page,`${panel}.querySelector('.panel').textContent.includes('eklendi')`);
   }
   await clickAt(`${panel}.querySelectorAll('[data-output=video]')[1]`);
   await waitUntil(worker,"__akisReceived.some(item=>item.request.action==='download-youtube' && item.request.container==='mp4' && item.request.height===720 && item.request.audioBitrate===0)");
-  console.log('PASS YouTube menüsünde iki MP3 seçimi video biçiminden bağımsız aktarılır');
+  console.log('PASS YouTube menüsünde üç MP3 seçimi video biçiminden bağımsız aktarılır');
   await clickAt(`${panel}.querySelector('.close')`);
   assert.equal(await page.eval(`${panel}.querySelector('.panel').hidden`),true);
   console.log('PASS Menüde kapatma düğmesi');

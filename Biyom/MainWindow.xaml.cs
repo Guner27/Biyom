@@ -168,13 +168,15 @@ public partial class MainWindow : Window
             int imageLength = browserImage ? request!.ImageLength : 0;
             string extension = browserImage ? DownloadEngine.BrowserImageExtension(request!.Mime) : "";
             string name = browserImage ? "görsel" + extension : media ? MediaName(request!, youtube || stream || subtitle) : request?.FileName ?? "";
-            string format = request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
+            bool sourceAudio = youtube && YoutubeTools.IsSourceAudio(request!.Container);
+            string format = sourceAudio ? $"{request!.Container.ToUpperInvariant()} · {T("Ses")}" : request is { AudioBitrate: > 0 } ? $"MP3 · {request.AudioBitrate} kbps" :
                 request is { Container: "mka" } ? "MKA · Ses" : request is { Container: "srt" } ? "SRT · Altyazı" :
                 youtube || stream ? $"{request!.Container.ToUpperInvariant()} · {(request.Height > 0 ? $"{request.Height}p" : "Kaynak kalitesi")}" : "";
             var dialog = new AddWindow(engine, preferences, DefaultFolder, QueueSelected ?? DownloadPreferences.DefaultQueue,
                 request?.Url ?? "", name, media ? "" : request?.Cookie ?? "",
                 requiredExtension: youtube || stream || subtitle ? "." + request!.Container : extension, formatDescription: format,
-                image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength, allowLiveRecording: request is null);
+                image: image, sourcePage: request?.SourcePage ?? "", browserImageBytes: imageLength,
+                allowLiveRecording: request is null, suggestedCategory: sourceAudio ? "Müzik" : null);
             downloadDialog = dialog;
             GuardSettingsInput(dialog);
             using var registration = token.Register(() => Dispatcher.BeginInvoke(() =>
@@ -197,7 +199,7 @@ public partial class MainWindow : Window
                 Referer = request?.Action == "download" && dialog.Address == request.Url ? request.Referer : "",
                 Youtube = youtube, StreamMime = stream ? request!.Mime : "",
                 SubtitleFormat = subtitle ? request!.Mime : "", SubtitleBytes = subtitle ? request!.SubtitleBytes : 0, VideoHeight = request?.Height ?? 0,
-                AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv",
+                AudioBitrate = request?.AudioBitrate ?? 0, Container = request?.Container ?? "mkv", Music = request?.Music,
                 RecordingSeconds = dialog.RecordingSeconds,
                 VideoId = request?.VideoId ?? "", AudioId = request?.AudioId ?? "", SelectedMediaTracks = request?.MediaTracks, StreamKey = request?.StreamKey ?? "",
                 HlsVideoPlaylist = request?.HlsVideoPlaylist ?? "", HlsAudioPlaylist = request?.HlsAudioPlaylist ?? ""
@@ -266,7 +268,8 @@ public partial class MainWindow : Window
 
     private static string MediaName(BrowserRequest request, bool converted)
     {
-        string title = string.IsNullOrWhiteSpace(request.Title) ? "video" : request.Title;
+        string title = string.IsNullOrWhiteSpace(request.Title)
+            ? YoutubeTools.IsMusicPage(request.Url) ? "müzik" : "video" : request.Title;
         if (converted) return DownloadEngine.SafeName(title + "." + request.Container);
         var uri = new Uri(request.Url);
         string name = DownloadEngine.SafeName(Uri.UnescapeDataString(uri.AbsolutePath));

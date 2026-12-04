@@ -158,7 +158,7 @@ YOUTUBE
   Sonra Biyom uygulamasını yeniden başlatıp eklentiyi ve video sayfasını yenileyin.
   YouTube videosunda butona basınca yt-dlp ile çözümlenmiş kalite listesi açılır.
   MKV veya MP4 çıktı biçimini seçip çözünürlüğe tıklayın.
-  Uygun ses kaynağı varsa MP3 · 320 kbps veya MP3 · 256 kbps seçebilirsiniz.
+  Uygun ses kaynağı varsa MP3 · 320 kbps, MP3 · 256 kbps veya MP3 · 128 kbps seçebilirsiniz.
   MP3 çıktısı Müzik kategorisi için hatırlanan klasöre kaydedilir.
   Sayılar MP3 çıktı bit hızıdır. Düşük kaliteli bir ses kaynağını iyileştirmez.
   Ses ve görüntü ayrı sunuluyorsa yt-dlp indirir, FFmpeg birleştirir.

@@ -25,11 +25,28 @@ document.adoptedStyleSheets=[...document.adoptedStyleSheets,cardStyle];
   try {
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     if (!Number.isInteger(tab?.id)) return;
+    let title=tab.title || 'Video', track, details;
     const cards=AkisMediaCards.createList(sources,{
       showProviderDiagnostic:true,
       send: message=>chrome.runtime.sendMessage(message),
-      onDownload: (request,button)=>sendDownload({...request,title:tab.title||'Video'},button)
+      onMusicInfo: (_url,info)=>{
+        details=AkisMedia.musicInfo(track,info);
+        if (details.title) title=details.title;
+      },
+      onDownload: (request,button)=>sendDownload({...request,title,
+        ...(details && request.container==='mp3' ? {music:details} : {})},button)
     });
+    if (AkisMedia.musicHost(tab.url)) {
+      cards.reset('Çalan parça aranıyor…');
+      const reply=await chrome.runtime.sendMessage({type:'AKIS_YOUTUBE_MUSIC_CURRENT',tabId:tab.id});
+      const music=reply?.music;
+      if (!music) { cards.reset('YouTube Music’te bir parça oynat.'); return; }
+      track=music;
+      details=AkisMedia.musicInfo(track);
+      title=details.title || 'Müzik';
+      cards.setSources([{youtube:true,music:true,tabId:tab.id,url:music.url}]);
+      return;
+    }
     const youtube=AkisMedia.youtubePage(tab.url);
     const youtubeSources=youtube ? [{youtube:true,tabId:tab.id,url:youtube}] : [];
     if (youtube) cards.setSources(youtubeSources,'pending');

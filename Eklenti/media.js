@@ -126,7 +126,39 @@
       Number(compatible(b)) - Number(compatible(a)) ||
       (b.frameRate || 0) - (a.frameRate || 0)));
   }
+  function musicHost(value) {
+    try { return new URL(value).origin === 'https://music.youtube.com'; }
+    catch { return false; }
+  }
+  function musicPage(value) {
+    if (!musicHost(value)) return null;
+    const url = new URL(value);
+    const id = url.searchParams.get('v');
+    return !url.username && !url.password && url.pathname === '/watch' && /^[A-Za-z0-9_-]{11}$/.test(id || '')
+      ? 'https://music.youtube.com/watch?v='+id : null;
+  }
+  function musicArtwork(value) {
+    if (typeof value !== 'string' || value.length>2048) return '';
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+        ['lh3.googleusercontent.com','lh4.googleusercontent.com','lh5.googleusercontent.com',
+         'lh6.googleusercontent.com','i.ytimg.com','yt3.ggpht.com','yt3.googleusercontent.com'].includes(url.hostname)
+        ? url.href : '';
+    } catch { return ''; }
+  }
+  function musicInfo(track, info) {
+    const text = value => typeof value === 'string' ? value.replace(/\u0000/g,'').trim().slice(0,512) : '';
+    const year = info?.year;
+    return {
+      title:text(info?.title) || text(track?.title), artist:text(info?.artist) || text(track?.artist),
+      album:text(info?.album) || text(track?.album), year:Number.isInteger(year) && year>=1000 && year<=9999 ? year : 0,
+      artwork:musicArtwork(track?.artwork) || musicArtwork(info?.artwork)
+    };
+  }
   function youtubePage(value) {
+    const music = musicPage(value);
+    if (music) return music;
     try {
       const u = new URL(value);
       const youtube = ['www.youtube.com','youtube.com','m.youtube.com'];
@@ -144,7 +176,7 @@
   function isFilePath(pathname) {
     return /\.(?:zip|rar|7z|tar|gz|bz2|xz|pdf|doc[xm]?|xls[xm]?|ppt[xm]?|txt|csv|epub|odt|mp3|wav|m4a|flac|mp4|mkv|webm|mov|avi|msi|exe|msix|appx|iso|dmg|apk|bin)$/i.test(pathname);
   }
-  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,qualityGroups,youtubePage,isFilePath,matchesPlayer,playerUrls,isSegmentName,dispositionName,responseSize,inspectPrefix});
+  globalThis.AkisMedia = Object.freeze({describe,manifest,resolve,qualityGroups,youtubePage,musicHost,musicPage,musicArtwork,musicInfo,isFilePath,matchesPlayer,playerUrls,isSegmentName,dispositionName,responseSize,inspectPrefix});
 })();
 
 

@@ -24,6 +24,9 @@ public static class YoutubeDownload
         job.EstimatedTotal = null;
         if (!YoutubeTools.IsVideoPage(job.Url) && !YoutubeTools.IsManifest(job.Url, job.StreamMime))
             throw new IOException("Geçersiz medya adresi.");
+        bool sourceAudio = YoutubeTools.IsSourceAudio(job.Container);
+        if (sourceAudio && (!YoutubeTools.IsMusicPage(job.Url) || job.StreamMime.Length > 0))
+            throw new IOException("Orijinal ses seçimi geçersiz.");
         string ffmpeg = YoutubeTools.Tool(root, "ffmpeg");
         var selected = job.SelectedMediaTracks;
         if (selected is not null && (job.Container is not ("mkv" or "mp4") || !selected.IsValid))
@@ -40,7 +43,7 @@ public static class YoutubeDownload
         job.MediaPartLanes = [];
         job.StopSpeedMeasurement();
         SetStage("Kaynak bilgisi alınıyor");
-        (long? sourceBytes, long? mp3Bytes) estimate;
+        (long? sourceBytes, long? mp3Bytes, YoutubeMusicInfo? music) estimate;
         MediaTrackOption[] selectedAudio = [], selectedSubtitles = [];
         using (var lookup = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
@@ -61,9 +64,9 @@ public static class YoutubeDownload
         long sourceRemaining = Math.Max(0, (estimate.sourceBytes ?? 0) - existing);
         DownloadStorage.RequireSpace(job.Folder, checked(sourceRemaining + outputReserve));
 
-        // MPEG-2 MP3 audio tops out at 160 kbps. Use a sample rate supported by MPEG-1 for both output choices.
+        // MPEG-2 MP3 audio tops out at 160 kbps. Use an MPEG-1 sample rate for the available MP3 bitrates.
         string intermediate = selected is null ? job.Container : "mkv";
-        string[] outputOptions = job.Container == "mp3"
+        string[] outputOptions = sourceAudio ? ["--fixup", "never"] : job.Container == "mp3"
             ? ["--extract-audio", "--audio-format", "mp3", "--audio-quality", job.AudioBitrate.ToString(CultureInfo.InvariantCulture) + "K",
                 "--postprocessor-args", "ExtractAudio+ffmpeg_o:-ar 48000"]
             : ["--merge-output-format", intermediate, "--remux-video", intermediate];
@@ -84,7 +87,7 @@ public static class YoutubeDownload
         job.Status = "İndiriliyor";
         job.Error = "";
         job.EstimatedTotal = estimate.sourceBytes;
-        SetStage(job.Container == "mp3" ? "Ses indiriliyor" : "Medya indiriliyor");
+        SetStage(sourceAudio || job.Container == "mp3" ? "Ses indiriliyor" : "Medya indiriliyor");
         checkpoint();
 
         string? result = null;
@@ -112,6 +115,12 @@ public static class YoutubeDownload
                 !string.Equals(Path.GetExtension(result), "." + intermediate, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Beklenen medya dosyası bulunamadı veya boş.");
 
+        if (estimate.music is { } music)
+        {
+            job.StopSpeedMeasurement();
+            SetStage("Dosya hazırlanıyor", processing: true);
+            result = await YoutubeMp3Tags.WriteAsync(ffmpeg, job, result, music, token);
+        }
         if (selected is not null)
         {
             job.StopSpeedMeasurement();

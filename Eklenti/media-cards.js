@@ -29,9 +29,9 @@
     .choice[data-format=mp3] .badge{background:var(--format-mp3);color:var(--format-mp3-ink)}
     .choice[data-format=mp4] .badge{background:var(--format-mp4);color:var(--format-mp4-ink)}
     .choice[data-format=mkv] .badge{background:var(--format-mkv);color:var(--format-mkv-ink)}
-    .choice[data-format=webm] .badge{background:var(--format-webm);color:var(--format-webm-ink)}
+    .choice[data-format=m4a] .badge,.choice[data-format=webm] .badge{background:var(--format-webm);color:var(--format-webm-ink)}
     .choice[data-format=ogg] .badge{background:var(--format-ogg);color:var(--format-ogg-ink)}
-    .choice[data-output=audio]:not([data-format=mp3]) .badge{background:var(--format-mp3);color:var(--format-mp3-ink)}
+    .choice[data-format=mka] .badge{background:var(--format-mp3);color:var(--format-mp3-ink)}
     .choice-quality{font-size:13px;font-weight:700}
     .choice-provider{color:var(--muted);font-size:10px;white-space:nowrap}
     .choice-size,.choice-fps{flex:none;font-size:11px;font-weight:600;white-space:nowrap;border-radius:5px;
@@ -79,6 +79,11 @@
   }
 
   function describe(source, option) {
+    if (source.music && option.sourceAudio) {
+      return {kind:'audio',format:option.container,quality:'Orijinal ses',
+        size:fileSize(option.bytes),fps:'',detail:[codecName(option.codec),
+          option.bitrate>0 ? '≈ '+option.bitrate+' kbps' : ''].filter(Boolean).join(' · '),engine:'yt-dlp'};
+    }
     const file = !source.youtube && !source.stream;
     const audio = option.audioBitrate > 0;
     const format = audio ? 'mp3' : file ? videoTypes[(source.mime || '').split(';')[0].toLowerCase()] : option.container;
@@ -127,7 +132,7 @@
       key,request,sourceKey:sourceId(source),group,defaultAudio:option.defaultAudio};
   }
 
-  function createList(root,{send,onDownload,preferredFormat='mp4',onUpdate,showProviderDiagnostic=false}) {
+  function createList(root,{send,onDownload,preferredFormat='mp4',onUpdate,onMusicInfo,showProviderDiagnostic=false}) {
     const doc = root.ownerDocument;
     root.classList.add('media-cards');
     const formatLabel=doc.createElement('label');formatLabel.className='format media-format';
@@ -291,14 +296,18 @@
         }
         const reply=record.reply;
         if (!reply?.ok) continue;
-        for (const option of reply.options || []) {
+        for (const option of source.music ? [] : reply.options || []) {
           const nativeOption=engineFor(source,option)!=='yt-dlp';
           if (source.provider==='biyom' && !nativeOption || source.provider==='yt-dlp' && nativeOption) continue;
           const containers=option.container?[option.container]:['mp4','mkv'];
           for (const name of containers) items.push(itemFor(source,{...option,container:name},reply.trackGroups));
         }
+        if (source.music)
+          for (const audio of reply.sourceAudio || [])
+            if (['m4a','webm'].includes(audio.container) && audio.audioId)
+              items.push(itemFor(source,{...audio,height:0,sourceAudio:true}));
         if (source.youtube)
-          for (const rate of (reply.audioBitrates || []).filter(rate=>[320,256].includes(rate)))
+          for (const rate of (reply.audioBitrates || []).filter(rate=>[320,256,128].includes(rate)))
             items.push(itemFor(source,{height:0,audioBitrate:rate}));
       }
       const unique=[...new Map(items.filter(Boolean).map(item=>[item.key,item])).values()];
@@ -374,7 +383,9 @@
           .then(reply=>{record.reply=reply;},()=>{record.reply={ok:false,message:'Kalite bilgisi alınamadı.'};})
           .finally(()=>{
             if (records.get(id)!==record) return;
-            record.state='done';render();pump();
+            record.state='done';
+            if (record.source.music && record.reply?.music) onMusicInfo?.(url,record.reply.music);
+            render();pump();
           });
       }
     }

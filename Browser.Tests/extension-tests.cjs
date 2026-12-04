@@ -353,20 +353,64 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   assert.equal(media.youtubePage('https://www.youtube.com/live/BaW_jenozKc/'),'https://www.youtube.com/watch?v=BaW_jenozKc');
   assert.equal(media.youtubePage('https://www.youtube-nocookie.com/watch?v=BaW_jenozKc'),null);
  });
- await check('YouTube MP3 iki bit hızını iletir ve geçersiz karışık seçimi engeller',async()=>{
+ await check('YouTube MP3 üç bit hızını iletir ve geçersiz karışık seçimi engeller',async()=>{
   const url='https://www.youtube.com/watch?v=BaW_jenozKc';
   const yt={...sender(),url};
   navigation={url,documentId:'doc1'};
   const received=[];
   chrome.runtime.sendNativeMessage=async(host,request)=>{received.push(request);return {ok:true};};
   const mp3={type:'AKIS_YOUTUBE_DOWNLOAD',url,height:0,container:'mp3'};
-  for(const audioBitrate of [320,256]) assert.equal((await message({...mp3,audioBitrate},yt)).ok,true);
-  assert.equal((await message({...mp3,audioBitrate:128},yt)).ok,false);
+  for(const audioBitrate of [320,256,128]) assert.equal((await message({...mp3,audioBitrate},yt)).ok,true);
+  assert.equal((await message({...mp3,audioBitrate:192},yt)).ok,false);
   assert.equal((await message({...mp3,audioBitrate:320,height:720},yt)).ok,false);
   assert.equal((await message({...mp3,audioBitrate:320,height:720,container:'mp4'},yt)).ok,false);
   assert.equal((await message({...mp3,height:720,container:'mkv'},yt)).ok,true);
-  assert.deepEqual(received.map(r=>[r.container,r.height,r.audioBitrate]),[['mp3',0,320],['mp3',0,256],['mkv',720,0]]);
+  assert.deepEqual(received.map(r=>[r.container,r.height,r.audioBitrate]),[['mp3',0,320],['mp3',0,256],['mp3',0,128],['mkv',720,0]]);
   navigation=null;
+ });
+ await check('YouTube Music çalan parçayı doğrular, seçenekleri önceden alır ve eski parçayı reddeder',async()=>{
+  const first='BiyomSong01', second='BiyomSong02';
+  const music=id=>'https://music.youtube.com/watch?v='+id;
+  const from={...sender(0,'music-document'),url:music(first)};
+  navigation={url:'https://music.youtube.com/',documentId:'music-document'};
+  const pending=[];
+  let id=first;
+  const oldScripting=chrome.scripting;
+  chrome.scripting={executeScript:async ({target,world})=>{
+   assert.equal(target.documentIds[0],from.documentId);
+   assert.equal(world,'MAIN');
+   return [{frameId:0,result:{id,title:'Çalan parça',artist:'Sanatçı',artwork:'https://lh3.googleusercontent.com/cover'}}];
+  }};
+  chrome.runtime.sendNativeMessage=async (_host,request)=>{
+   pending.push(request);
+   return {ok:true,audioBitrates:[320,256,128],sourceAudio:[{container:'m4a',audioId:'140',codec:'AAC',bitrate:129}]};
+  };
+  try {
+   assert.equal(media.youtubePage(music(first)+'&list=abc'),music(first));
+   assert.equal(media.youtubePage('https://music.youtube.com.evil.test/watch?v='+first),null);
+   assert.equal(media.musicArtwork('https://example.test/cover'),'');
+   assert.equal((await message({type:'AKIS_YOUTUBE_MUSIC_CURRENT'},from)).music.title,'Çalan parça');
+   assert.equal((await message({type:'AKIS_YOUTUBE_FORMATS',url:music(first)},from)).ok,true);
+   assert.equal(pending.filter(request=>request.action==='inspect-youtube').length,1);
+   const request={type:'AKIS_YOUTUBE_DOWNLOAD',url:music(first),height:0,container:'m4a',audioId:'140'};
+   assert.equal((await message(request,from)).ok,true);
+   assert.equal(pending.at(-1).audioId,'140');
+   const tags={title:'Parça',artist:'Sanatçı',album:'Albüm',year:2024,artwork:'https://lh3.googleusercontent.com/cover=w96-h96'};
+   const tagged={...request,container:'mp3',audioId:'',audioBitrate:320,music:tags};
+   assert.equal((await message(tagged,from)).ok,true);
+   assert.deepEqual({...pending.at(-1).music},tags);
+   assert.equal((await message({...request,music:tags},from)).ok,true);
+   assert.equal(pending.at(-1).music,undefined);
+   assert.equal((await message({...tagged,music:{...tags,artwork:'https://i.ytimg.com.evil.test/cover'}},from)).ok,true);
+   assert.equal(pending.at(-1).music.artwork,'');
+   assert.equal((await message({...request,videoId:'136'},from)).ok,false);
+   assert.equal((await message({...request,audioId:'bad/format'},from)).ok,false);
+   assert.equal((await message({...request,audioBitrate:128},from)).ok,false);
+   id=second;
+   assert.equal((await message({...request,url:music(second)},sender(0,'previous-document'))).ok,false);
+   assert.equal((await message(request,from)).ok,false);
+   assert.equal((await message({...request,url:music(second)},from)).ok,true);
+  } finally { navigation=null;chrome.scripting=oldScripting; }
  });
  await check('Panelde ses ve altyazı işaretlenebilir ve otomatik altyazı etiketlenir',async()=>{
   class Element {
@@ -388,6 +432,17 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
    onDownload:request=>{result=request;}}).setSources([{youtube:true,url:'https://www.youtube.com/watch?v=BiyomSubs01'}]);
   await wait();
   const walk=node=>[node,...(node.children || []).flatMap(walk)];
+  const bitratePanel=new Element('root');bitratePanel.ownerDocument=root.ownerDocument;
+  cards.createList(bitratePanel,{send:async()=>({ok:true,audioBitrates:[320,256,128,192]}),
+   onDownload:request=>{result=request;}}).setSources([{youtube:true,url:'https://www.youtube.com/watch?v=BiyomSubs01'}]);
+  await wait();
+  const audioChoices=walk(bitratePanel).filter(el=>el.className==='choice');
+  assert.deepEqual(audioChoices.map(choice=>walk(choice).find(el=>el.className==='choice-quality').textContent),
+   ['320 kbps','256 kbps','128 kbps']);
+  audioChoices[2].events.click({});
+  assert.equal(result.container,'mp3');
+  assert.equal(result.audioBitrate,128);
+
   const elements=walk(root);
   assert.equal(elements.filter(el=>el.textContent==='Otomatik').length,1);
   const inputs=elements.filter(el=>el.tag==='input');

@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 
 string root = Path.GetFullPath(args.First());
+if (args.Contains("--mp3-tags")) { await Mp3TagSmoke.RunAsync(root); return; }
 if (args.Contains("--window-focus")) { WindowFocusSmoke.Run(root); return; }
 if (args.Contains("--stream-fixtures"))
 {
@@ -127,14 +128,52 @@ await Verify("YouTube kalite listesini filtreleme ve sıralama", () => {
 await Verify("MP3 seçenekleri açık bir ses kaynağı olduğunda listelenir", () => {
     var available = YoutubeTools.ParseOptions("""{"formats":[{"vcodec":"none","acodec":"opus"}]}""");
     var unavailable = YoutubeTools.ParseOptions("""{"formats":[{"vcodec":"none","acodec":"opus","has_drm":true},{"height":720,"vcodec":"vp9","acodec":"none"}]}""");
-    Check(available.Video.Length == 0 && available.AudioBitrates.SequenceEqual([320, 256]), "Sadece ses kaynağı listelenmedi.");
+    Check(available.Video.Length == 0 && available.AudioBitrates.SequenceEqual([320, 256, 128]), "Sadece ses kaynağı listelenmedi.");
     Check(unavailable.AudioBitrates.Length == 0, "İndirilebilir ses yokken MP3 seçeneği oluşturuldu.");
     return Task.CompletedTask;
 });
+await Verify("YouTube Music orijinal sesi ve parça bilgilerini ayırır", () =>
+{
+    const string url = "https://music.youtube.com/watch?v=BiyomSong01";
+    var result = YoutubeTools.ParseOptions("""
+        {"title":"Video başlığı","track":"Parça","artist":"Sanatçı","album":"Albüm","release_year":2024,
+         "thumbnail":"https://lh3.googleusercontent.com/cover",
+         "formats":[
+            {"format_id":"139","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","abr":48},
+            {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":129.7,"filesize":100000},
+            {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","abr":132},
+            {"format_id":"999","ext":"webm","vcodec":"none","acodec":"opus","abr":300,"has_drm":true},
+            {"format_id":"43","ext":"webm","vcodec":"vp9","acodec":"opus","height":360}]}
+        """, music: true);
+    Check(result.Video.Length == 0 && result.AudioBitrates.SequenceEqual([320, 256, 128]), "Müzik panelinde ses seçenekleri eksik.");
+    VerifyMusic(result.Music);
+    Check(result.SourceAudio is { Length: 2 } && result.SourceAudio.Any(a => a is { Container: "m4a", AudioId: "140", Bitrate: 130, Bytes: 100000 }) &&
+        result.SourceAudio.Any(a => a is { Container: "webm", AudioId: "251", Codec: "Opus" }), "Özgün ses listesi hatalı.");
+    var original = new BrowserRequest("download-youtube", url, RequestId: Guid.NewGuid().ToString(), Container: "webm", AudioId: "251");
+    Protocol.Validate(original);
+    var mp3 = original with { Container = "mp3", AudioBitrate = 320, AudioId = "", Music = result.Music };
+    Protocol.Validate(mp3);
+    Check(YoutubeTools.FormatSelector(0, "webm", audioId: "251") == """ba[format_id="251"][ext=webm]""",
+        "Seçilen özgün sesin biçimi değişti.");
+    foreach (var invalid in new[] { original with { VideoId = "43" }, original with { AudioBitrate = 320 },
+        original with { Url = url.Replace("music.", "www.") }, original with { AudioId = "251/140" },
+        original with { AudioId = "" }, original with { Height = 360 }, original with { Music = result.Music },
+        mp3 with { Music = result.Music! with { Artwork = "https://i.ytimg.com.example.test/cover" } },
+        mp3 with { Music = result.Music! with { Year = 10000 } }, mp3 with { Url = url.Replace("music.", "www.") } })
+    {
+        try { Protocol.Validate(invalid); }
+        catch (ArgumentException) { continue; }
+        throw new Exception("Geçersiz özgün ses seçimi kabul edildi.");
+    }
+    return Task.CompletedTask;
+});
+void VerifyMusic(YoutubeMusicInfo? music) =>
+    Check(music is { Title: "Parça", Artist: "Sanatçı", Album: "Albüm", Year: 2024,
+        Artwork: "https://lh3.googleusercontent.com/cover" }, "Parça bilgisi eksik.");
 await Verify("Geçersiz MP3 bit hızı veya karışık ses ve video seçimi köprüde reddedilir", async () => {
     var request = new BrowserRequest("download-youtube", "https://www.youtube.com/watch?v=BaW_jenozKc",
         RequestId: Guid.NewGuid().ToString(), Container: "mp3", AudioBitrate: 320);
-    Check(!(await Native(request with { AudioBitrate = 128 })).Ok, "Geçersiz bit hızı kabul edildi.");
+    Check(!(await Native(request with { AudioBitrate = 192 })).Ok, "Geçersiz bit hızı kabul edildi.");
     Check(!(await Native(request with { Height = 720 })).Ok, "MP3 için görüntü seçimi kabul edildi.");
     Check(!(await Native(request with { Height = 720, Container = "mp4" })).Ok, "MP4 için MP3 bit hızı kabul edildi.");
 });
@@ -296,7 +335,7 @@ try
         await Verify("YouTube kalite çözümleme - sahte CLI sözleşmesi",async()=>{
             var info=await Native(new("inspect-youtube","https://www.youtube.com/watch?v=BaW_jenozKc"));
             Check(info.Ok && info.Options!.Select(o=>o.Height).SequenceEqual(new[]{720,360}) &&
-                info.AudioBitrates!.SequenceEqual([320, 256]), "YouTube seçenekleri hatalı.");
+                info.AudioBitrates!.SequenceEqual([320, 256, 128]), "YouTube seçenekleri hatalı.");
         });
         async Task<string?> ReadMediaOutputAsync(string path)
         {
@@ -308,8 +347,8 @@ try
             }
             return null;
         }
-        await Verify("YouTube MP3 320 ve 256 kbps ayrı dosyalar ve Müzik klasörü", async () => {
-            foreach (int bitrate in new[] { 320, 256 })
+        await Verify("YouTube MP3 320, 256 ve 128 kbps ayrı dosyalar ve Müzik klasörü", async () => {
+            foreach (int bitrate in new[] { 320, 256, 128 })
             {
                 string title = $"audio-{bitrate}";
                 var request = new BrowserRequest("download-youtube", "https://www.youtube.com/watch?v=BaW_jenozKc",
@@ -318,6 +357,21 @@ try
                 Check(reply.Ok, reply.Message);
                 string file = Path.Combine(downloads, "Müzik", title + ".mp3");
                 Check(await ReadMediaOutputAsync(file) == $"FAKE-MP3-TEST-ONLY-{bitrate}K", "MP3 isteği veya kayıt yeri yanlış.");
+            }
+        });
+        await Verify("YouTube Music iki özgün biçimi Müzik klasörüne aktarıyor", async () =>
+        {
+            const string url = "https://music.youtube.com/watch?v=BiyomSong01";
+            var info = await Native(new("inspect-youtube", url));
+            Check(info.Ok && info.SourceAudio is { Length: 2 } && info.AudioBitrates!.SequenceEqual([320, 256, 128]), "Müzik köprü yanıtı eksik.");
+            VerifyMusic(info.Music);
+            foreach (var (extension, id) in new[] { ("m4a", "140"), ("webm", "251") })
+            {
+                string title = "orijinal-" + extension;
+                var request = new BrowserRequest("download-youtube", url, title, RequestId: Guid.NewGuid().ToString(), Container: extension, AudioId: id);
+                Check((await Approve(request)).Ok, "Orijinal ses görevi oluşturulamadı.");
+                string file = Path.Combine(downloads, "Müzik", title + "." + extension);
+                Check(await ReadMediaOutputAsync(file) == "ORIGINAL-AUDIO-" + id, "Orijinal ses çıktı veya kayıt yeri yanlış.");
             }
         });
         await Verify("YouTube MKV kuyruğu - sahte CLI sözleşmesi",async()=>{

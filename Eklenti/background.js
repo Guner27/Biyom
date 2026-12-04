@@ -333,12 +333,12 @@ async function ensureVideoOverlay(tabId,frameId) {
 
 function warmYouTube(details) {
   const url = AkisMedia.youtubePage(details.url);
-  if (Number.isInteger(details.tabId) && details.tabId >= 0 && url && activeDocument(details))
+  if (Number.isInteger(details.tabId) && details.tabId >= 0 && url && !AkisMedia.musicHost(url) && activeDocument(details))
     void quality.get(details.tabId+':youtube',{action:'inspect-youtube',url});
 }
 
 function ensureYouTubeOverlay({tabId,frameId = 0,url}) {
-  if (tabId < 0 || !AkisMedia.youtubePage(url)) return;
+  if (tabId < 0 || !AkisMedia.youtubePage(url) && !AkisMedia.musicHost(url)) return;
   void ensureVideoOverlay(tabId,frameId).catch(() => {});
 }
 const youtubeNavigation = {url:[{hostSuffix:'youtube.com'},{hostSuffix:'youtube-nocookie.com'},{hostEquals:'youtu.be'}]};
@@ -360,7 +360,51 @@ chrome.runtime.onInstalled?.addListener(() => {
     })).catch(() => {});
 });
 
+async function currentMusic(tabId, documentId) {
+  if (!Number.isInteger(tabId)) return null;
+  const target = {tabId,frameId:0};
+  const frame = await chrome.webNavigation.getFrame(target).catch(() => null);
+  if (!frame || !activeDocument(frame) || !AkisMedia.musicHost(frame.url) ||
+      documentId && frame.documentId && documentId !== frame.documentId) return null;
+  const results = await chrome.scripting.executeScript({
+    target:frame.documentId ? {tabId,documentIds:[frame.documentId]} : {tabId,frameIds:[0]},world:'MAIN',
+    func:() => {
+      if (location.origin !== 'https://music.youtube.com') return null;
+      const layout = document.querySelector('ytmusic-app-layout');
+      const data = document.getElementById('movie_player')?.getVideoData?.() ||
+        layout?.playerApi?.getVideoData?.() || layout?.polymerController?.playerApi?.getVideoData?.();
+      const playerLink = document.querySelector('ytmusic-player-bar a.title[href], ytmusic-miniplayer a.title[href]');
+      const linkedId = playerLink ? new URL(playerLink.href).searchParams.get('v') : '';
+      const pathId = location.pathname === '/watch' ? new URL(location.href).searchParams.get('v') : '';
+      const id = data?.video_id || linkedId || pathId;
+      if (!id) return null;
+      const metadata = navigator.mediaSession?.metadata;
+      const title = data?.title || playerLink?.textContent?.trim() || '';
+      const sameTitle = metadata?.title && (!title || metadata.title.trim()===title.trim());
+      const pixels = image => [...image.sizes.matchAll(/([0-9]+)x([0-9]+)/g)]
+        .reduce((largest, [,width,height]) => Math.max(largest,Number(width)*Number(height)),0);
+      const artwork = sameTitle ? [...(metadata.artwork || [])].sort((a,b)=>pixels(b)-pixels(a))[0]?.src : '';
+      return {
+        id, title:(sameTitle ? metadata.title : title).slice(0,512),
+        artist:(sameTitle ? metadata.artist : data?.author || '').slice(0,512),
+        album:(sameTitle ? metadata.album : '').slice(0,512), artwork:artwork?.slice(0,2048)
+      };
+    }
+  }).catch(() => []);
+  const result = results.find(entry => entry.frameId === 0)?.result;
+  if (typeof result?.id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(result.id)) return null;
+  const text = value => typeof value === 'string' ? value.trim().slice(0,512) : '';
+  return {id:result.id,url:'https://music.youtube.com/watch?v='+result.id, title:text(result.title),
+    artist:text(result.artist),album:text(result.album),artwork:AkisMedia.musicArtwork(result.artwork)};
+}
+
 async function youtubeSource(message,sender,popup) {
+  const requestedMusic = AkisMedia.musicPage(message.url);
+  if (requestedMusic) {
+    if (!popup && sender.frameId !== 0) return null;
+    const music = await currentMusic(popup ? message.tabId : sender.tab.id, popup ? undefined : sender.documentId);
+    return music?.url === requestedMusic ? requestedMusic : null;
+  }
   if (!popup) return validatedYoutubePage(message.url,sender);
   if (!Number.isInteger(message.tabId)) return null;
   const tab = await chrome.tabs.get(message.tabId);
@@ -384,6 +428,13 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       return handoffBrowserDownload(message.id,false);
     if (message?.type === 'AKIS_TAB_SOURCES' && popup && Number.isInteger(message.tabId)) {
       return {ok:true,...await tabMedia(message.tabId)};
+    }
+    if (message?.type === 'AKIS_YOUTUBE_MUSIC_CURRENT' && (popup || sender.frameId === 0)) {
+      const tabId = popup ? message.tabId : sender.tab.id;
+      const music = await currentMusic(tabId,popup ? undefined : sender.documentId);
+      if (music && !popup && music.url !== message.previous)
+        void quality.get(tabId+':youtube',{action:'inspect-youtube',url:music.url});
+      return {ok:true,music};
     }
     if (message?.type === 'AKIS_YOUTUBE_FORMATS' && (hasFrame || popup)) {
       const url = await youtubeSource(message,sender,popup);
@@ -426,9 +477,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       const height = message.height;
       const audioBitrate = message.audioBitrate ?? 0;
       const separate = message.container === 'mka' || message.container === 'srt';
-      const valid = separate ? stream && audioBitrate===0 && Number.isInteger(height) && height>=0 && height<=8640
+      const sourceAudio = ['m4a','webm'].includes(message.container);
+      const valid = sourceAudio ? !stream && AkisMedia.musicPage(url) && height===0 && audioBitrate===0
+        : separate ? stream && audioBitrate===0 && Number.isInteger(height) && height>=0 && height<=8640
         : message.container === 'mp3'
-        ? height === 0 && [320,256].includes(audioBitrate)
+        ? height === 0 && [320,256,128].includes(audioBitrate)
         : audioBitrate === 0 && Number.isInteger(height) && height >= (stream ? 0 : 1) && height <= 8640 && ['mp4','mkv'].includes(message.container);
       if (!valid)
         return {ok:false,message:'Kalite seçimi geçersiz.'};
@@ -450,7 +503,8 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
         hlsSelection = {hlsVideoPlaylist:selected.videoPlaylist,hlsAudioPlaylist:selected.audioPlaylist};
       }
       if (typeof videoId!=='string' || typeof audioId!=='string' ||
-          (videoId && !track.test(videoId)) || (audioId && (!videoId || audioId===videoId || !track.test(audioId))) ||
+          (videoId && !track.test(videoId)) || (audioId && (!sourceAudio && !videoId || audioId===videoId || !track.test(audioId))) ||
+          (sourceAudio && (videoId || !audioId)) ||
           (audioBitrate && (videoId || stream)) || (stream && !videoId && !hlsSelection && !streamKey))
         return {ok:false,message:'Medya parçası seçimi geçersiz.'};
       let mediaTracks;
@@ -477,9 +531,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       }
       if (separate && !mediaTracks) return {ok:false,message:'Ses veya altyazı seçimi gerekli.'};
       const title=String(message.title||'video')+(separate && message.trackLabel?' · '+String(message.trackLabel).slice(0,64):'');
+      const music = !stream && message.container==='mp3' && AkisMedia.musicPage(url) && message.music
+        ? AkisMedia.musicInfo(null,message.music) : null;
       return native({action:stream?'download-stream':'download-youtube',url,title:title.slice(0,512),
         requestId:crypto.randomUUID(),height,container:message.container,audioBitrate,videoId,audioId,
-        ...context,...hlsSelection,...(streamKey?{streamKey}:{}),...(mediaTracks?{mediaTracks}:{})});
+        ...context,...hlsSelection,...(streamKey?{streamKey}:{}),...(mediaTracks?{mediaTracks}:{}),...(music?{music}:{})});
     }
     if (message?.type === 'AKIS_RESOLVE' && hasFrame) {
       const sources = await stored(sender.tab.id,sender.frameId,sender.documentId);
