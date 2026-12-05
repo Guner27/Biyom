@@ -923,6 +923,34 @@ function message(request,from=sender()) { return new Promise(resolve=>{const asy
   assert.equal(downloads.get(item.id).state,'interrupted');
   assert.equal(JSON.stringify(memory),storedBefore);
  });
+ await check('Firefox aynı arka planda gizli dosyaları normal listeden ve önbellekten ayırır',async()=>{
+  const storedBefore=JSON.stringify(memory);
+  const ff={...chrome,runtime:{...chrome.runtime,getURL:p=>'moz-extension://fixture/'+p}};
+  const ffWorker=vm.createContext({chrome:ff,URL,crypto:require('node:crypto').webcrypto,console,Date,Map,Set,TextEncoder,setTimeout});
+  ffWorker.importScripts=(...scripts)=>scripts.forEach(script=>vm.runInContext(fs.readFileSync(path.join(folder,script),'utf8'),ffWorker));
+  vm.runInContext(fs.readFileSync(path.join(folder,'background.js'),'utf8'),ffWorker);
+  const url='https://site.test/firefox-private.zip';
+  const item={...example(),id:88,url,incognito:true,referrer:'https://site.test/private'};
+  const regular={...example(),id:89,url,incognito:false};
+  downloads.set(item.id,item);
+  downloads.set(regular.id,regular);
+  const received=[];
+  ff.runtime.sendNativeMessage=async(host,request)=>{received.push(request);return {ok:true,message:'eklendi'};};
+  const visible=await vm.runInContext('listBrowserDownloads(false)',ffWorker);
+  assert.ok(!visible.some(entry=>entry.id===88));
+  assert.deepEqual(Array.from(await vm.runInContext('listBrowserDownloads(true)',ffWorker),entry=>entry.id).includes(89),false);
+  const wrongWindow=await vm.runInContext('handoffBrowserDownload(88,false,"",false)',ffWorker);
+  assert.equal(wrongWindow.ok,false);
+  await vm.runInContext(`rememberAttachment({url:${JSON.stringify(url)},incognito:true,method:'GET',type:'main_frame',statusCode:200})`,ffWorker);
+  assert.equal((await vm.runInContext('handoffBrowserDownload(89,true)',ffWorker)).ok,false);
+  assert.equal((await vm.runInContext('automaticHandoff(88)',ffWorker)).ok,true);
+  assert.equal(received.length,1);
+  assert.equal(received[0].sourcePage,'');
+  assert.equal(downloads.get(88).state,'interrupted');
+  assert.deepEqual(await vm.runInContext('lastBrowserHandoff(false)',ffWorker),
+    memory['biyom-last-file-handoff']?.message ?? '');
+  assert.equal(JSON.stringify(memory),storedBefore);
+ });
  console.log('SONUÇ: '+passed+' test başarılı.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

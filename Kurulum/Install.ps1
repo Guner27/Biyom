@@ -17,6 +17,8 @@ if ($id -cne $currentId -or !$legacyId) { throw 'Eklenti kimliği köprü ile e�
 & (Join-Path $PSScriptRoot 'BrowserHost.ps1') -AppDirectory (Join-Path $root 'Uygulama')
 Write-Host ''
 Write-Host 'Biyom köprüsü Chrome, Edge, Opera ve Firefox için kuruldu.'
+$packages = Join-Path $root 'work\TarayiciPaketleri'
+& (Join-Path $PSScriptRoot 'BrowserPackages.ps1') -Destination $packages -Archives
 Write-Host "Eklenti klasörü: $extension"
 Write-Host "Beklenen eklenti kimliği: $id"
 Write-Host ''
@@ -24,5 +26,7 @@ Write-Host 'Chrome: chrome://extensions   Edge: edge://extensions'
 Write-Host 'Geliştirici modunu açın > Paketlenmemiş öğe yükle > yukarıdaki Eklenti klasörünü seçin.'
 Write-Host 'Eski kimlik görünüyorsa eski uzantıyı devre dışı bırakıp Eklenti klasörünü tekrar açılmış olarak yükleyin.'
 Write-Host 'Yeni kimlik zaten yüklüyse Yeniden Yükle düğmesine basın. Açık sayfaları yenileyin.'
+Write-Host "Firefox: about:debugging#/runtime/this-firefox > Geçici eklenti yükle > $(Join-Path $packages 'Firefox\manifest.json')"
+Write-Host 'Firefox kalıcı kurulumda Mozilla imzalı XPI kullanır.'
 Write-Host 'Proje klasörünü daha sonra taşırsanız bu kurulumu yeniden çalıştırın.'
 

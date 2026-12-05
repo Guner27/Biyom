@@ -4,10 +4,26 @@ importScripts('quality-cache.js');
 const HOST = 'com.akis.download';
 const PREFIX = 'akis-media:';
 const inPrivateContext = chrome.extension?.inIncognitoContext === true;
+const sharedPrivateContext = chrome.runtime.getURL('').startsWith('moz-extension:');
+// Firefox shares its background page across windows. Keep tab-keyed observations in memory.
+async function memoryOnlyForTab(tabId, explicit) {
+  return (await tabPrivacy(tabId,explicit)) !== false;
+}
+
+async function tabPrivacy(tabId, explicit) {
+  if (!sharedPrivateContext) return inPrivateContext;
+  if (typeof explicit === 'boolean') return explicit;
+  const tab = Number.isInteger(tabId) && tabId >= 0 ? await chrome.tabs.get(tabId).catch(() => null) : null;
+  return tab?.incognito;
+}
 const pending = new Set();
 const sessions = new Map();
 const privateMedia = new Map();
 const quality = AkisQualityCache.create(request => native(request),inPrivateContext ? null : chrome.storage.session);
+const privateQuality = sharedPrivateContext ? AkisQualityCache.create(request => native(request),null) : quality;
+async function qualityForTab(tabId, explicit) {
+  return await memoryOnlyForTab(tabId,explicit) ? privateQuality : quality;
+}
 const keyFor = (tab,frame,documentId) => PREFIX + tab + ':' + frame + ':' + (documentId || 'unknown');
 const hls = AkisHls.catalog(scope => {
   const [,tab,frame] = scope.split(':');
@@ -55,8 +71,8 @@ function streamInspection(source,sourcePage,provider) {
   return {action:'inspect-stream',url:source.url,mime:source.mime,sourcePage,...(provider?{provider}:{})};
 }
 
-function streamFormats(scope,source,sourcePage,foreground,provider) {
-  return quality.get(scope.slice(PREFIX.length),streamInspection(source,sourcePage,provider),foreground);
+async function streamFormats(scope,source,sourcePage,foreground,provider) {
+  return (await qualityForTab(Number(scope.slice(PREFIX.length).split(':')[0]))).get(scope.slice(PREFIX.length),streamInspection(source,sourcePage,provider),foreground);
 }
 
 function sourceEstimate(entry,selection) {
@@ -173,7 +189,7 @@ async function popupSource(message,kind) {
 const popupSender = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html');
 async function stored(tab, frame, documentId) {
   const key = keyFor(tab,frame,documentId);
-  if (inPrivateContext) return (privateMedia.get(key) || []).filter(v => Date.now() - v.time < 30*60*1000);
+  if (await memoryOnlyForTab(tab)) return (privateMedia.get(key) || []).filter(v => Date.now() - v.time < 30*60*1000);
   const data = await chrome.storage.session.get(key);
   return (data[key] || []).filter(v => Date.now() - v.time < 30*60*1000);
 }
@@ -245,17 +261,19 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
   const previous = sessions.get(key) || Promise.resolve();
   const next = previous.then(async () => {
     const kind = await sample;
+    if (!sessions.has(key)) return;
     const media = kind==='hls' || kind==='dash'
       ? AkisMedia.manifest(details.url,kind==='hls'?'application/vnd.apple.mpegurl':'application/dash+xml',name)
       : candidate;
     if (!media) return;
     const sources = await stored(details.tabId,details.frameId,details.documentId);
+    if (!sessions.has(key)) return;
     const fragment = segment || kind==='fragment' || !media.stream && sources.some(item=>item.url===media.url && item.fragment);
     const size = AkisMedia.responseSize(details.statusCode,header('content-length'),header('content-range'));
     const entries = [...sources.filter(item=>item.url!==media.url),{...media,fragment,
       referer:media.mime==='video/mp4'?referer:'',size,time:Date.now()}];
     const updated = [...entries.filter(item=>!item.fragment).slice(-40),...entries.filter(item=>item.fragment).slice(-16)];
-    if (inPrivateContext) {
+    if (await memoryOnlyForTab(details.tabId,details.incognito)) {
       privateMedia.delete(key);
       privateMedia.set(key,updated);
       if (privateMedia.size > 128) privateMedia.delete(privateMedia.keys().next().value);
@@ -271,12 +289,14 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
 async function clearTab(tabId) {
   hls.clear(PREFIX+tabId+':');
   quality.clear(tabId+':');
+  if (sharedPrivateContext) privateQuality.clear(tabId+':');
   for (const key of probeAttempts.keys()) if (key.startsWith(PREFIX+tabId+':')) probeAttempts.delete(key);
   for (const [id,item] of referrers) if (item.tab === tabId) referrers.delete(id);
-  if (inPrivateContext) {
+  if (sharedPrivateContext || inPrivateContext) {
+    for (const key of sessions.keys()) if (key.startsWith(PREFIX + tabId + ':')) sessions.delete(key);
     for (const key of privateMedia.keys()) if (key.startsWith(PREFIX + tabId + ':')) privateMedia.delete(key);
     for (const key of subtitleMemory.keys()) if (key.startsWith(PREFIX + tabId + ':')) subtitleMemory.delete(key);
-    return;
+    if (inPrivateContext) return;
   }
   const data = await chrome.storage.session.get(null);
   const keys = Object.keys(data).filter(k => k.startsWith(PREFIX + tabId + ':'));
@@ -285,7 +305,23 @@ async function clearTab(tabId) {
 chrome.tabs.onRemoved.addListener(tab => { void clearTab(tab); });
 chrome.webRequest.onBeforeRequest.addListener(details => {
   if (details.type === 'main_frame') void clearTab(details.tabId);
-},{urls:['http://*/*','https://*/*'],types:['main_frame']});
+  else if (sharedPrivateContext) void clearFrame(details.tabId,details.frameId);
+},{urls:['http://*/*','https://*/*'],types:['main_frame','sub_frame']});
+
+async function clearFrame(tabId,frameId) {
+  const prefix=PREFIX+tabId+':'+frameId+':';
+  hls.clear(prefix);
+  quality.clear(prefix.slice(PREFIX.length));
+  privateQuality.clear(prefix.slice(PREFIX.length));
+  for (const key of sessions.keys()) if (key.startsWith(prefix)) sessions.delete(key);
+  for (const key of privateMedia.keys()) if (key.startsWith(prefix)) privateMedia.delete(key);
+  for (const key of subtitleMemory.keys()) if (key.startsWith(prefix)) subtitleMemory.delete(key);
+  for (const key of probeAttempts.keys()) if (key.startsWith(prefix)) probeAttempts.delete(key);
+  for (const [id,item] of referrers) if (item.tab===tabId && item.frame===frameId) referrers.delete(id);
+  const data=await chrome.storage.session.get(null);
+  const keys=Object.keys(data).filter(key=>key.startsWith(prefix));
+  if (keys.length) await chrome.storage.session.remove(keys);
+}
 async function native(request, chunks) {
   try {
     if (!chrome.runtime.connectNative) {
@@ -295,7 +331,7 @@ async function native(request, chunks) {
     return await new Promise((resolve, reject) => {
       const port = chrome.runtime.connectNative(HOST);
       port.onMessage.addListener(response => { resolve(response); port.disconnect(); });
-      port.onDisconnect.addListener(() => reject(new Error(chrome.runtime.lastError?.message || 'Biyom köprüsü kapandı.')));
+      port.onDisconnect.addListener(() => reject(new Error(port.error?.message || chrome.runtime.lastError?.message || 'Biyom köprüsü kapandı.')));
       try {
         port.postMessage(request);
         if (chunks) for (const data of chunks) port.postMessage({data});
@@ -358,7 +394,7 @@ async function ensureVideoOverlay(tabId,frameId) {
 function warmYouTube(details) {
   const url = AkisMedia.youtubePage(details.url);
   if (Number.isInteger(details.tabId) && details.tabId >= 0 && url && !AkisMedia.musicHost(url) && activeDocument(details))
-    void quality.get(details.tabId+':youtube',{action:'inspect-youtube',url});
+    void qualityForTab(details.tabId,details.incognito).then(cache=>cache.get(details.tabId+':youtube',{action:'inspect-youtube',url}));
 }
 
 function ensureYouTubeOverlay({tabId,frameId = 0,url}) {
@@ -446,10 +482,13 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
     if (message?.type === 'AKIS_REFRESH_OVERLAY' && popup) return refreshVideoOverlay(message.tabId);
     if (message?.type === 'AKIS_OFFER_PAGE_FILES' && popup && Number.isInteger(message.tabId))
       return offerPageFiles(message.tabId);
-    if (message?.type === 'AKIS_BROWSER_FILES' && popup)
-      return {ok:true,items:await listBrowserDownloads(),lastHandoff:await lastBrowserHandoff()};
-    if (message?.type === 'AKIS_BROWSER_FILE' && popup)
-      return handoffBrowserDownload(message.id,false);
+    if (popup && ['AKIS_BROWSER_FILES','AKIS_BROWSER_FILE'].includes(message?.type)) {
+      const privacy=await tabPrivacy(message.tabId);
+      if (message.type==='AKIS_BROWSER_FILES')
+        return {ok:true,items:await listBrowserDownloads(privacy ?? null),lastHandoff:await lastBrowserHandoff(privacy ?? null)};
+      if (privacy===undefined) return {ok:false,message:'Tarayıcı sekmesi bulunamadı.'};
+      return handoffBrowserDownload(message.id,false,'',privacy);
+    }
     if (message?.type === 'AKIS_TAB_SOURCES' && popup && Number.isInteger(message.tabId)) {
       return {ok:true,...await tabMedia(message.tabId)};
     }
@@ -457,13 +496,14 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
       const tabId = popup ? message.tabId : sender.tab.id;
       const music = await currentMusic(tabId,popup ? undefined : sender.documentId);
       if (music && !popup && music.url !== message.previous)
-        void quality.get(tabId+':youtube',{action:'inspect-youtube',url:music.url});
+        void (await qualityForTab(tabId,sender.tab?.incognito)).get(tabId+':youtube',{action:'inspect-youtube',url:music.url});
       return {ok:true,music};
     }
     if (message?.type === 'AKIS_YOUTUBE_FORMATS' && (hasFrame || popup)) {
       const url = await youtubeSource(message,sender,popup);
       if (!url) return {ok:false,message:'Açık YouTube videosu değişmiş olabilir. Biyom listesini kapatıp yeniden açın.'};
-      return quality.get((popup ? message.tabId : sender.tab.id)+':youtube',{action:'inspect-youtube',url},true);
+      const tabId=popup ? message.tabId : sender.tab.id;
+      return (await qualityForTab(tabId,sender.tab?.incognito)).get(tabId+':youtube',{action:'inspect-youtube',url},true);
     }
     const stream = message?.type === 'AKIS_STREAM_FORMATS' || message?.type === 'AKIS_STREAM_DOWNLOAD';
     if ((stream && (hasFrame || popup)) || (message?.type === 'AKIS_YOUTUBE_DOWNLOAD' && (hasFrame || popup))) {
@@ -559,9 +599,10 @@ chrome.runtime.onMessage.addListener((message,sender,reply) => {
         ? AkisMedia.musicInfo(null,message.music) : null;
       let estimate;
       if (!mediaTracks && !streamKey && !hlsSelection) {
+        const cache=await qualityForTab(popup ? message.tabId : sender.tab.id,sender.tab?.incognito);
         const entry = stream
-          ? await quality.peek(scope.slice(PREFIX.length),streamInspection(source,context.sourcePage,'yt-dlp'))
-          : await quality.peek((popup ? message.tabId : sender.tab.id)+':youtube',{action:'inspect-youtube',url});
+          ? await cache.peek(scope.slice(PREFIX.length),streamInspection(source,context.sourcePage,'yt-dlp'))
+          : await cache.peek((popup ? message.tabId : sender.tab.id)+':youtube',{action:'inspect-youtube',url});
         estimate=sourceEstimate(entry,{container:message.container,height,audioBitrate,videoId,audioId});
       }
       return native({action:stream?'download-stream':'download-youtube',url,title:title.slice(0,512),

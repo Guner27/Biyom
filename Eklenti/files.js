@@ -1,4 +1,4 @@
-﻿/* Automatic handoff requires a safe browser download and an observed HTTP GET response. */
+/* Automatic handoff requires a safe browser download and an observed HTTP GET response. */
 const fileMenu = Object.freeze({
   'akis-image': {title:'Görseli Biyom ile indir…', image:true, action:'offer-file'},
   'akis-file': {title:'Biyom ile indir…', signedIn:false, action:'offer-file'},
@@ -37,14 +37,17 @@ function badge(message, tab) {
 }
 
 function installFileMenus() {
-  chrome.contextMenus?.removeAll(() => {
+  const createMenus = () => {
     const pages = ['http://*/*','https://*/*'];
     for (const [id, item] of Object.entries(fileMenu)) {
       const menu = {id, title:item.title, contexts:[item.image ? 'image' : 'link'], documentUrlPatterns:pages};
       if (!item.image) menu.targetUrlPatterns = pages;
       chrome.contextMenus.create(menu);
     }
-  });
+  };
+  if (chrome.runtime.getURL('').startsWith('moz-extension:')) {
+    void chrome.contextMenus.removeAll().then(createMenus).catch(() => {});
+  } else chrome.contextMenus?.removeAll(createMenus);
 }
 chrome.runtime.onInstalled?.addListener(installFileMenus);
 chrome.runtime.onStartup?.addListener(installFileMenus);
@@ -123,7 +126,7 @@ async function offerBrowserImage(info, tab) {
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (!Object.hasOwn(fileMenu, info.menuItemId)) return;
   const command = fileMenu[info.menuItemId];
-  if (command.image ? info.mediaType !== 'image' : tab?.incognito) return;
+  if (command.image ? info.mediaType !== 'image' : tab?.incognito && !sharedPrivateContext) return;
   const page = httpFileUrl(info.frameUrl) || httpFileUrl(info.pageUrl);
   if (command.image && page && /^(?:blob|data):/i.test(info.srcUrl || '')) {
     void offerBrowserImage(info, tab).catch(() => badge('Biyom görsel aktarımı başlatılamadı.', tab));
@@ -136,7 +139,9 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
     return;
   }
   // Request the optional permission directly in the user gesture.
-  const permitted = command.signedIn ? chrome.permissions.request({permissions:['cookies']}) : Promise.resolve(true);
+  const sessionPermissions = {permissions:['cookies']};
+  if (sharedPrivateContext) sessionPermissions.data_collection = ['authenticationInfo'];
+  const permitted = command.signedIn ? chrome.permissions.request(sessionPermissions) : Promise.resolve(true);
   void (async () => {
     if (!await permitted) { badge('Tarayıcı oturum izni verilmedi.', tab); return; }
     let cookie = '';
@@ -154,7 +159,7 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
         return;
       }
     }
-    const request = fileRequest(command.action, target, tab?.incognito ? null : page, '', cookie);
+    const request = fileRequest(command.action, target, tab?.incognito && !command.signedIn ? null : page, '', cookie);
     if (command.image) request.mime = 'image/*';
     const response = await native(request);
     badge(response.message, tab);
@@ -164,12 +169,15 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
 async function rememberAttachment(details) {
   const target = httpFileUrl(details.url);
   if (!target) return;
-  const key = attachmentKey + target.href;
+  const privacy=await tabPrivacy(details.tabId,details.incognito ??
+    (details.cookieStoreId === 'firefox-private' ? true : undefined));
+  if (privacy===undefined) return;
+  const key = observedFileKey(target,privacy);
   const header = details.responseHeaders?.find(item=>item.name.toLowerCase()==='content-disposition')?.value || '';
   const mime = details.responseHeaders?.find(item=>item.name.toLowerCase()==='content-type')?.value?.split(';')[0]?.trim().toLowerCase() || '';
   if (details.method !== 'GET') {
     observedFiles.delete(key);
-    if (!inPrivateContext) await chrome.storage.session.remove(key);
+    if (!privacy) await chrome.storage.session.remove(key);
     return;
   }
   const pageResponse = ['text/html','application/xhtml+xml'].includes(mime);
@@ -183,7 +191,7 @@ async function rememberAttachment(details) {
   const observation = {time:Date.now(),page:initiatedBy?.href || ''};
   if (observedFiles.size >= 256) observedFiles.delete(observedFiles.keys().next().value);
   observedFiles.set(key,observation);
-  if (inPrivateContext) return;
+  if (privacy) return;
   const all = await chrome.storage.session.get(null);
   const keys = Object.keys(all).filter(name => name.startsWith(attachmentKey));
   const aged = keys.filter(name => Date.now()-all[name].time>120000);
@@ -203,8 +211,17 @@ function rememberDownloadPrivacy(item) {
   if (downloadPrivacy.size > 256) downloadPrivacy.delete(downloadPrivacy.keys().next().value);
 }
 
-function isCurrentDownloadContext(item) {
+function observedFileKey(target,privacy) {
+  return (sharedPrivateContext && privacy ? 'private:' : '') + attachmentKey + target.href;
+}
+
+function isPrivateDownload(item) {
+  return downloadPrivacy.get(item.id) ?? item.incognito ?? false;
+}
+
+function isCurrentDownloadContext(item, expectedPrivacy = inPrivateContext) {
   if (!item) return false;
+  if (sharedPrivateContext) return expectedPrivacy!==null && isPrivateDownload(item)===expectedPrivacy;
   const eventPrivacy = downloadPrivacy.get(item.id);
   // A private worker can also see regular items through search(). Opera's
   // search() flag is unreliable, so require a private download event here.
@@ -217,7 +234,7 @@ function downloadTarget(item) {
     httpFileUrl(item.finalUrl || item.url);
 }
 
-async function handoffBrowserDownload(id, automatic, suggestedName = '') {
+async function handoffBrowserDownload(id, automatic, suggestedName = '', expectedPrivacy) {
   if (!Number.isInteger(id) || handoffs.has(id)) return {ok:false,message:'Bu indirme zaten işleniyor.'};
   handoffs.add(id);
   let paused = false;
@@ -226,17 +243,19 @@ async function handoffBrowserDownload(id, automatic, suggestedName = '') {
     if (automatic && (await chrome.storage.local.get('takeoverFiles')).takeoverFiles === false)
       return {ok:false,message:'Otomatik aktarım kapalı.'};
     let [item] = await chrome.downloads.search({id});
-    if (!isCurrentDownloadContext(item)) return {ok:false,quiet:true,message:'Bu tarayıcı indirmesi aktarılamıyor.'};
+    if (sharedPrivateContext && automatic && item) rememberDownloadPrivacy(item);
+    const privacy = sharedPrivateContext && automatic && item ? isPrivateDownload(item) : expectedPrivacy ?? inPrivateContext;
+    if (!isCurrentDownloadContext(item,privacy)) return {ok:false,quiet:true,message:'Bu tarayıcı indirmesi aktarılamıyor.'};
     if (item.danger !== 'safe')
       return {ok:false,message:'Tarayıcının güvenlik denetimi devam ediyor veya dosya uyarı aldı.'};
     const target = downloadTarget(item);
     if (!target) return {ok:false,message:'Bu tarayıcı indirmesi Biyom’a aktarılamıyor.'};
     let page = httpFileUrl(item.referrer);
-    const key = attachmentKey + target.href;
+    const key = observedFileKey(target,privacy);
     let observed;
     for (let attempt=0;attempt<(automatic?4:1);attempt++) {
       observed = observedFiles.get(key);
-      if (!observed && !inPrivateContext) observed = (await chrome.storage.session.get(key))[key];
+      if (!observed && !privacy) observed = (await chrome.storage.session.get(key))[key];
       if (observed) break;
       if (automatic && attempt<3) await new Promise(resolve=>setTimeout(resolve,75));
     }
@@ -247,12 +266,12 @@ async function handoffBrowserDownload(id, automatic, suggestedName = '') {
     if (automatic) {
       [item] = await chrome.downloads.search({id});
       if (downloadTarget(item)?.href !== target.href || item.state !== 'in_progress' || item.paused ||
-          !isCurrentDownloadContext(item))
+          !isCurrentDownloadContext(item,privacy))
         return {ok:false,message:'Tarayıcı indirmesi artık otomatik aktarım için beklemiyor.'};
     }
     if (verifiedGet) {
       observedFiles.delete(key);
-      if (!inPrivateContext) await chrome.storage.session.remove(key);
+      if (!privacy) await chrome.storage.session.remove(key);
       page ||= httpFileUrl(observed.page);
     }
     if (verifiedGet && item.state === 'in_progress' && !item.paused) {
@@ -261,18 +280,18 @@ async function handoffBrowserDownload(id, automatic, suggestedName = '') {
     if (automatic && !paused) {
       const [latest] = await chrome.downloads.search({id});
       if (downloadTarget(latest)?.href !== target.href || latest.state !== 'in_progress' ||
-          !isCurrentDownloadContext(latest))
+          !isCurrentDownloadContext(latest,privacy))
         return {ok:false,message:'Dosya Biyom devralmadan önce tarayıcıda tamamlandı.'};
     }
     if (automatic) {
       if (offeredDownloads.size >= 256) offeredDownloads.delete(offeredDownloads.values().next().value);
       offeredDownloads.add(id);
     }
-    const response = await native(fileRequest('offer-file',target,inPrivateContext ? null : page,item.filename || suggestedName));
+    const response = await native(fileRequest('offer-file',target,privacy ? null : page,item.filename || suggestedName));
     if (response.ok && verifiedGet) {
       // A completed browser file stays on disk. Only the original pending transfer is cancelled.
       const [latest] = await chrome.downloads.search({id});
-      if (latest?.state === 'in_progress' && latest.danger === 'safe' && isCurrentDownloadContext(latest)) {
+      if (latest?.state === 'in_progress' && latest.danger === 'safe' && isCurrentDownloadContext(latest,privacy)) {
         try { await chrome.downloads.cancel(id); } catch { /* The browser can complete concurrently. */ }
       }
     }
@@ -295,7 +314,7 @@ function automaticHandoff(id, suggestedName = '') {
   const request = handoffBrowserDownload(id,true,suggestedName).then(async result => {
     if (result.message && !result.quiet) {
       const status = {message:result.message,time:Date.now()};
-      if (inPrivateContext) {
+      if (inPrivateContext || sharedPrivateContext && downloadPrivacy.get(id) === true) {
         privateFileHandoff = status;
       } else {
         badge(result.message);
@@ -324,14 +343,23 @@ chrome.downloads?.onChanged.addListener(change => {
     void automaticHandoff(change.id);
 });
 
-async function lastBrowserHandoff() {
-  const saved = inPrivateContext ? privateFileHandoff : (await chrome.storage.session.get(lastFileHandoff))[lastFileHandoff];
+if (sharedPrivateContext) chrome.windows?.onRemoved.addListener(() => {
+  void chrome.windows.getAll().then(windows => {
+    if (windows.some(window => window.incognito)) return;
+    privateFileHandoff = undefined;
+    for (const key of observedFiles.keys()) if (key.startsWith('private:')) observedFiles.delete(key);
+  }).catch(() => {});
+});
+
+async function lastBrowserHandoff(privacy = inPrivateContext) {
+  if (privacy===null) return '';
+  const saved = privacy ? privateFileHandoff : (await chrome.storage.session.get(lastFileHandoff))[lastFileHandoff];
   return saved && Date.now()-saved.time<=600000 ? saved.message : '';
 }
 
-async function listBrowserDownloads() {
+async function listBrowserDownloads(privacy = inPrivateContext) {
   const items = await chrome.downloads.search({limit:20,orderBy:['-startTime']});
-  return items.filter(item=>isCurrentDownloadContext(item) && downloadTarget(item)).slice(0,8).map(item=>({
+  return items.filter(item=>isCurrentDownloadContext(item,privacy) && downloadTarget(item)).slice(0,8).map(item=>({
     id:item.id, name:item.filename?.split(/[\\/]/).at(-1) || httpFileUrl(item.finalUrl || item.url)?.hostname,
     complete:item.state === 'complete'
   }));
@@ -340,7 +368,7 @@ async function listBrowserDownloads() {
 async function offerPageFiles(tabId) {
   const tab = await chrome.tabs.get(tabId);
   const page = httpFileUrl(tab?.url);
-  if (!page || tab.incognito) return {ok:false,message:'Bu sekmeden dosya aktarılamıyor.'};
+  if (!page || tab.incognito && !sharedPrivateContext) return {ok:false,message:'Bu sekmeden dosya aktarılamıyor.'};
   let found;
   try { found = await chrome.tabs.sendMessage(tabId,{type:'AKIS_SCAN_PAGE_FILES'},{frameId:0}); }
   catch { return {ok:false,message:'Bağlantı listesi alınamadı. Sayfayı yenileyip deneyin.'}; }
@@ -358,6 +386,6 @@ async function offerPageFiles(tabId) {
     wireSize += size;
   }
   if (links.length === 0) return {ok:false,message:'Bu sayfada aktarılabilir dosya bağlantısı bulunamadı.'};
-  return native({action:'offer-batch',links,sourcePage:page.href,requestId:crypto.randomUUID()});
+  return native({action:'offer-batch',links,sourcePage:tab.incognito ? '' : page.href,requestId:crypto.randomUUID()});
 }
 

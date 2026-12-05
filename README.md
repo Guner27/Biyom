@@ -1,39 +1,49 @@
 # Biyom
 
-Biyom, Windows için dosya ve medya indirme yöneticisidir.
+Biyom, Windows için dosya ve medya indirme yöneticisidir. İndirmeleri duraklatıp sürdürebilir, kuyruklara ayırabilir ve tarayıcı eklentisiyle dosya, görsel ve medya bağlantılarını masaüstü uygulamasına aktarabilirsiniz.
 
-**[Windows kurulumunu indir](https://github.com/Guner27/Biyom/releases/latest/download/Biyom-Setup.exe)** · [Sürümler](https://github.com/Guner27/Biyom/releases)
+## Windows’a kurulum
 
-Windows 11 veya Windows 10 22H2 için x64 kurulumunu çalıştırın. İlk ekranda Türkçe seçilidir. İsterseniz English’i seçip sihirbazın adımlarını izleyin. İlk kurulum, yt-dlp, FFmpeg ve Node.js paketlerini doğrulayarak Biyom’un klasörüne indirir. .NET çalışma zamanı ve tarayıcı köprüsü kurulum dosyasına dahildir. Windows’un yüklü uygulamalar listesinde bu paketler için tek bir **Biyom** kaydı kullanılır.
+[GitHub Sürümler](https://github.com/Guner27/Biyom/releases) sayfasındaki **Biyom-Setup.exe** dosyasını çalıştırın. Biyom, Windows 11 ve Windows 10 22H2’nin x64 sürümlerini destekler.
 
-**Ayarlar → Uygulama** bölümünden dili değiştirebilirsiniz. Tercih, Biyom’u tamamen kapatıp yeniden açtığınızda uygulanır. Aynı bölümdeki **Güncellemeleri denetle** düğmesi yüklü sürümü GitHub’daki `release/windows/version.json` dosyasıyla karşılaştırır. Daha yeni bir sürüm varsa Windows kurulumunu açmak için bir indirme düğmesi gösterilir.
+- Varsayılan kurulum klasörü `C:\Program Files\Biyom`. Kurulum sihirbazından farklı bir klasör seçebilirsiniz.
+- İlk kurulumda internet bağlantısı gerekir. Kurucu yt-dlp, FFmpeg, FFprobe, Node.js ve CCExtractor’ı doğrulayarak Biyom’un `Araclar` klasörüne kurar. .NET çalışma zamanı ve tarayıcı köprüsü kurulum paketindedir.
+- Ayarlar ve indirme geçmişi Windows kullanıcı profilinde tutulur. Eski bir kullanıcıya özel Biyom kurulumunuz varsa iki Windows kurulum kaydını önlemek için eski sürümü kaldırıp yeni kurulumu çalıştırabilirsiniz.
+- Uygulama dilini **Ayarlar → Uygulama** bölümünden değiştirebilirsiniz. Aynı bölümde **Güncellemeleri denetle** ve yeni sürüm bulunduğunda **Güncelle** seçenekleri bulunur. Biyom kurulumu GitHub’dan indirir ve SHA-256 özetini doğrular. Windows’a kurulu sürümde kurulumdan sonra Biyom yeniden açılır.
 
 ## Tarayıcı eklentileri
 
-Windows kurulumu eklenti dosyalarını yükler ve geçerli Windows kullanıcısı için tarayıcı köprüsünü kaydeder. Etkinleştirme tarayıcı profilinde yapılır. Varsayılan kurulum yolu `%LOCALAPPDATA%\Programs\Biyom` dizinidir.
+Kurulum Biyom’un tarayıcı köprüsünü kaydeder. Eklentiyi tarayıcıda seçip onaylamak için son ekrandaki **Tarayıcı eklentisi kurulum kılavuzunu aç** seçeneğini kullanın. Kılavuz, seçtiğiniz kurulum klasöründeki `Eklenti\TarayiciEklentileri.html` dosyasında da bulunur.
 
-| Tarayıcı | Eklentiyi etkinleştirme |
+| Tarayıcı | Normal kurulum |
 | --- | --- |
-| Chrome | `chrome://extensions` sayfasında geliştirici modunu açın ve **Paketlenmemiş öğe yükle** ile Biyom’un `Eklenti\Chromium` klasörünü seçin. |
-| Edge | `edge://extensions` sayfasında geliştirici modunu açın ve **Paketlenmemiş yükle** ile `Eklenti\Chromium` klasörünü seçin. |
-| Opera | `opera://extensions` sayfasında geliştirici modunu açın ve **Paketlenmemiş yükle** ile `Eklenti\Chromium` klasörünü seçin. |
-| Firefox | Geliştirme testi için `about:debugging#/runtime/this-firefox` sayfasında **Geçici eklenti yükle** ile `Eklenti\Firefox\manifest.json` dosyasını seçin. Kalıcı kurulum için Firefox’un imzaladığı XPI gerekir. |
-| Safari | Safari desteği için macOS veya iOS uygulaması içinde bir Safari Web Extension ve Apple’ın yerel mesajlaşma köprüsü gerekir. [Apple Safari Web Extensions](https://developer.apple.com/documentation/safariservices/safari-web-extensions) |
+| Firefox | [Firefox Add-ons’ta Biyom](https://addons.mozilla.org/tr/firefox/addon/biyom/) yayımlandığında **Firefox’a ekle** seçeneğini kullanın. Yerel kurulum için Mozilla imzalı XPI gerekir. |
+| Chrome | Biyom’un imzalı Chrome Web Store sürümü yayımlandığında mağazadan ekleyin. |
+| Edge | Biyom’un imzalı Microsoft Edge Add-ons sürümü yayımlandığında mağazadan ekleyin. |
+| Opera | Biyom yayımlandığında Opera Add-ons veya uyumlu Chrome Web Store listesinden ekleyin. |
 
-Chrome ve Edge’in normal dağıtımı mağaza üzerinden, Firefox’un kalıcı dağıtımı Mozilla imzasıyla tamamlanır. Opera, Chrome Web Store eklentilerinin kullanıcı onayıyla yüklenmesini destekler. [Chrome dağıtım belgeleri](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions) · [Edge eklenti dağıtımı](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/alternate-distribution-options) · [Firefox dağıtım belgeleri](https://extensionworkshop.com/documentation/publish/distribute-for-desktop-apps/) · [Opera eklentileri](https://help.opera.com/en/get-started/)
+Kurulum arşivleri seçtiğiniz klasörün `Eklenti` alt klasöründedir. Mağazaya gönderim ve geliştirici testi için kullanılan ZIP dosyaları buradadır. Tarayıcıda eklentiyi etkinleştirdikten sonra eklenti menüsünde **Uygulama bağlantısını denetle** seçeneğini kullanın. Köprüyü **Ayarlar → Tarayıcı ve medya** bölümünden onarabilirsiniz.
 
-Kurulumun ardından eklenti menüsünden **Uygulama bağlantısını denetle** seçeneğini kullanın. Köprü gerekirse **Ayarlar → Tarayıcı ve medya** bölümünden onarılabilir.
+## Kaynaktan derleme
 
-## Windows sürümü hazırlama
-
-.NET 10 SDK ve Inno Setup 6.7 ile proje kökünde çalıştırın.
+Proje kökünde .NET 10 SDK ile `Derle.cmd` dosyasını kullanın. Windows kurulum paketi için Inno Setup 6.7 ile şu komutu çalıştırın:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File Kurulum/BuildWindows.ps1
 ```
 
-Komut `release/windows/Biyom-Setup.exe`, `release/windows/version.json` ve Mozilla’ya gönderilebilecek `release/windows/Biyom-Firefox.zip` dosyalarını üretir. Gerekirse derleyicinin konumunu `-InnoCompiler` ile verin. Yayıncı bilgisi `Biyom/Biyom.csproj` dosyasındaki `Company` alanından alınır.
+Varsayılan çıktı `release/candidate` klasörüdür. Kurucu her derlemede aynı `Biyom-Setup.exe` yoluna yazılır. Gerekirse `-OutputDirectory` ile başka bir klasör seçebilirsiniz. Inno Setup başka bir dizindeyse `-InnoCompiler` parametresini verin. Authenticode imzası için güvenilir sertifika ve Windows SDK SignTool ile `-SigningThumbprint` ve gerekirse `-SignToolPath` kullanın.
 
-Genel dağıtım için Windows SDK SignTool ve güvenilir Authenticode imza sertifikasını kullanın. Derleyiciye `-SigningThumbprint` ile sertifika parmak izini ve gerekirse `-SignToolPath` ile SignTool konumunu verin. Bu yol uygulamayı, köprüyü, kurulum dosyasını ve kaldırıcıyı imzalar. Yeni bir sürümde SmartScreen uyarısı dosyanın ve yayıncının itibarına da bağlıdır. [Microsoft SmartScreen ve kod imzası](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+GitHub sürümü yayımlarken `Biyom.csproj` sürümüyle eşleşen `vX.Y.Z` etiketi altında `Biyom-Setup.exe` dosyasını paylaşın. İndirilebilir sürüm hazır olduğunda aynı derlemenin `version.json` dosyasını `release/windows/version.json` olarak yayımlayın.
 
-GitHub Releases’ta `Biyom.csproj` içindeki sürümle eşleşen `vX.Y.Z` etiketiyle sürüm oluşturup `Biyom-Setup.exe` dosyasını yükleyin. Dosya indirilebilir olduktan sonra aynı derlemenin `release/windows/version.json` dosyasını `main` dalına ekleyin. JSON dosyası kurulum paketinin SHA-256 özetini de içerir. README’deki indirme bağlantısı ilk yayınla etkinleşir.
+`EklentiyiKur.cmd` yerel geliştirme ve test içindir. Mağazaya eklenti yüklenirken tarayıcının verdiği kimliğin Biyom köprüsünde kayıtlı kimlikle eşleşmesi gerekir.
+
+## Lisans
+
+Biyom’un kaynak kodu **PolyForm Noncommercial 1.0.0** koşullarıyla erişilebilir. Ticari kullanım için ayrıca izin gerekir. Önceki sürümleri MIT lisansıyla edinmiş kullanıcıların bu sürümlere ilişkin hakları devam eder. Üçüncü taraf bileşenleri kendi lisanslarıyla dağıtılır. [Lisans metni](LICENSE)
+
+## Destek ol
+
+Biyom işine yarıyorsa [Buy Me a Coffee üzerinden destek olabilirsin](https://buymeacoffee.com/guner27).
+
+[<img src=".github/biyom-donate-qr.png" width="160" alt="Biyom için Buy Me a Coffee bağış QR kodu">](https://buymeacoffee.com/guner27)

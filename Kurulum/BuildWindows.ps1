@@ -1,12 +1,13 @@
 param(
     [string]$InnoCompiler,
     [string]$SigningThumbprint,
-    [string]$SignToolPath
+    [string]$SignToolPath,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$output = Join-Path $root 'release\windows'
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'release\candidate' }
 $project = Join-Path $root 'Biyom\Biyom.csproj'
 [xml]$metadata = Get-Content -LiteralPath $project -Raw -Encoding UTF8
 $version = $metadata.Project.PropertyGroup.Version
@@ -55,8 +56,13 @@ try {
     if ($LASTEXITCODE) { throw 'Biyom publish failed.' }
     dotnet publish (Join-Path $root 'Biyom.NativeHost\Biyom.NativeHost.csproj') -c Release -r win-x64 --self-contained -p:DebugType=None -p:DebugSymbols=false -o $bridge --nologo
     if ($LASTEXITCODE) { throw 'Native host publish failed.' }
-    & (Join-Path $PSScriptRoot 'BrowserPackages.ps1') -Destination $extensions
-    Compress-Archive -Path (Join-Path $extensions 'Firefox\*') -DestinationPath (Join-Path $result 'Biyom-Firefox.zip')
+    $packages = Join-Path $stage 'BrowserPackages'
+    & (Join-Path $PSScriptRoot 'BrowserPackages.ps1') -Destination $packages -Archives
+    New-Item -ItemType Directory -Path $extensions | Out-Null
+    foreach ($archive in @('Biyom-Chromium.zip', 'Biyom-Firefox.zip')) {
+        Copy-Item -LiteralPath (Join-Path $packages $archive) -Destination $extensions
+    }
+    Copy-Item -LiteralPath (Join-Path $packages 'Biyom-Firefox.zip') -Destination $result
 
     $compilerArgs = @('/Qp', "/DAppVersion=$version", "/DPublisher=$publisher", "/DPayload=$stage", "/DOutputDirectory=$result")
     if ($SigningThumbprint) {

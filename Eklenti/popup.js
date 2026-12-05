@@ -67,7 +67,8 @@ document.adoptedStyleSheets=[...document.adoptedStyleSheets,cardStyle];
 (async () => {
   const list = document.getElementById('file-list');
   try {
-    const reply = await chrome.runtime.sendMessage({type:'AKIS_BROWSER_FILES'});
+    const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+    const reply = await chrome.runtime.sendMessage({type:'AKIS_BROWSER_FILES',tabId:tab?.id});
     const last = document.getElementById('file-handoff-status');
     if (reply.lastHandoff) {
       last.textContent = 'Son otomatik aktarım · ' + reply.lastHandoff;
@@ -80,7 +81,7 @@ document.adoptedStyleSheets=[...document.adoptedStyleSheets,cardStyle];
       button.addEventListener('click', async () => {
         button.disabled = true;
         status.textContent = 'Dosya seçenekleri Biyom’ta açılıyor…';
-        try { status.textContent = (await chrome.runtime.sendMessage({type:'AKIS_BROWSER_FILE',id:item.id})).message; }
+        try { status.textContent = (await chrome.runtime.sendMessage({type:'AKIS_BROWSER_FILE',id:item.id,tabId:tab?.id})).message; }
         catch { status.textContent = 'Aktarım tamamlanamadı.'; }
         finally { button.disabled = false; }
       });

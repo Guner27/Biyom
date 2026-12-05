@@ -117,7 +117,7 @@
       <TextBlock x:Name="InstalledVersion" FontWeight="SemiBold" Margin="0,0,0,7"/>
       <WrapPanel>
        <Button x:Name="CheckUpdatesButton" Content="{local:Translate 'Güncellemeleri denetle'}" Click="CheckUpdates_Click"/>
-       <Button x:Name="DownloadUpdateButton" Content="{local:Translate 'Windows kurulumunu indir'}" Click="DownloadUpdate_Click" Visibility="Collapsed"/>
+       <Button x:Name="DownloadUpdateButton" Content="{local:Translate 'Güncelle'}" Click="DownloadUpdate_Click" Visibility="Collapsed"/>
       </WrapPanel>
       <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,9,0,0"/>
      </StackPanel>

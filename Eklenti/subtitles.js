@@ -9,7 +9,7 @@ function subtitleKey(tabId,frameId,documentId) {
 
 async function observedSubtitles(tabId,frameId,documentId) {
   const key=subtitleKey(tabId,frameId,documentId);
-  const saved=inPrivateContext ? subtitleMemory.get(key) : (await chrome.storage.session.get(key))[key];
+  const saved=await memoryOnlyForTab(tabId) ? subtitleMemory.get(key) : (await chrome.storage.session.get(key))[key];
   return (saved || []).filter(entry=>Date.now()-entry.time<=30*60*1000);
 }
 
@@ -31,10 +31,11 @@ async function rememberSubtitle(details) {
   const previous=sessions.get(key) || Promise.resolve();
   const writing=previous.then(async()=>{
     const values=await observedSubtitles(details.tabId,details.frameId,details.documentId);
+    if (!sessions.has(key)) return;
     const entry={url:address.href, format, size:size || 0, labelLanguage:headers.get('content-language') || '',
       time:Date.now()};
     const updated=[...values.filter(value=>value.url!==entry.url),entry].slice(-20);
-    if (inPrivateContext) {
+    if (await memoryOnlyForTab(details.tabId,details.incognito)) {
       subtitleMemory.delete(key);subtitleMemory.set(key,updated);
       if (subtitleMemory.size>128) subtitleMemory.delete(subtitleMemory.keys().next().value);
     } else await chrome.storage.session.set({[key]:updated});

@@ -51,6 +51,14 @@ function Set-ToolFiles([string]$group, [string[]]$files, [string]$source, [strin
   throw
  }
 }
+function Get-Sha256([string]$Path) {
+ $inputFile = [IO.File]::OpenRead($Path)
+ try {
+  $sha256 = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha256.ComputeHash($inputFile)).Replace('-', '') }
+  finally { $sha256.Dispose() }
+ } finally { $inputFile.Dispose() }
+}
 function Get-Verified([string]$baseUrl,[string]$name,[string]$sumName) {
  $download = Join-Path $cache $name
  Write-Host "İndiriliyor: $name"
@@ -63,7 +71,7 @@ function Get-Verified([string]$baseUrl,[string]$name,[string]$sumName) {
  foreach($line in (Get-Content -LiteralPath $sumFile)) {
   if($line -match ('^([a-fA-F0-9]{64})\s+\*?' + [Regex]::Escape($name) + '$')) { $expected=$Matches[1];break }
  }
- if(!$expected -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
+ if(!$expected -or (Get-Sha256 $download) -ne $expected) {
   throw "Dosyanın SHA-256 doğrulaması başarısız: $name"
  }
  return $download
@@ -136,7 +144,7 @@ try {
   $sum = 'c9b14cd356c7ada66b294426ba25c52d7654396a31b8b115b789e4d5e73f62bc'
   $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
   & $curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 300 --silent --show-error --output $zip $release
-  if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) {
+  if ($LASTEXITCODE -or (Get-Sha256 $zip) -ne $sum) {
    throw 'CCExtractor paketi indirilemedi veya SHA-256 doğrulaması başarısız.'
   }
   $unpacked = Join-Path $cache 'cc-bin'
@@ -153,8 +161,10 @@ try {
   } finally { $archive.Dispose() }
   $binary = Join-Path $unpacked 'ccextractorwinfull.exe'
   if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'CCExtractor komut satırı aracı pakette bulunamadı.' }
-  & $binary --version | Select-Object -First 3
+  # Windows PowerShell can stop the native process when Select-Object closes the pipeline early.
+  $versionOutput = & $binary --version
   if ($LASTEXITCODE) { throw 'CCExtractor çalıştırılamadı.' }
+  $versionOutput | Select-Object -First 3
   $destination = Join-Path $tools 'CCExtractor'
   New-Item -ItemType Directory -Force -Path $destination | Out-Null
   Set-ToolFiles 'CCExtractor' @($files | ForEach-Object { $_.Name }) $unpacked $destination

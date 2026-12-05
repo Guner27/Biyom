@@ -1,4 +1,4 @@
-﻿**/bin/
+**/bin/
 **/obj/
 **/test-data/
 Browser.Tests/edge-profile*/
@@ -9,9 +9,21 @@ Uygulama/
 
 work/
 *.pem
+*.cer
+*.crt
+*.der
+*.key
+*.pfx
+*.p12
+*.pvk
+*.snk
+*.jks
+.env
+.env.*
 *.crx
 release/windows/*.exe
 release/windows/*.zip
+/release/candidate/
 
 *.log
 *.log.*

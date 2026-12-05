@@ -151,6 +151,15 @@ public partial class MainWindow
         return settings;
     }
 
+    internal bool CanApplyUpdate() =>
+        !closing && active.Count == 0 && renewing.Count == 0 && downloadDialog is null && !mediaMaintenance && TrySaveState();
+
+    internal void ExitForUpdate()
+    {
+        exitRequested = true;
+        Close();
+    }
+
     private async Task<string> RunMaintenanceAsync(string action, bool restore)
     {
         bool bridge = action == "Bridge";
@@ -164,10 +173,15 @@ public partial class MainWindow
             string script = Path.Combine(AppContext.BaseDirectory, "Kurulum", scriptName);
             if (!File.Exists(script))
                 script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Kurulum", scriptName));
-            var start = new ProcessStartInfo("powershell.exe")
+            bool needsElevation = !bridge && IsInstalledInProgramFiles(script);
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
             {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = needsElevation,
+                CreateNoWindow = !needsElevation,
+                RedirectStandardOutput = !needsElevation,
+                RedirectStandardError = !needsElevation
             };
+            if (needsElevation) start.Verb = "runas";
             foreach (string arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script })
                 start.ArgumentList.Add(arg);
             start.ArgumentList.Add("-AppDirectory");
@@ -180,8 +194,8 @@ public partial class MainWindow
             }
             if (!File.Exists(script)) return T("Kurulum betiği bulunamadı. Biyom’u proje klasöründen çalıştırın.");
             using var process = Process.Start(start)!;
-            var output = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
+            var output = needsElevation ? Task.CompletedTask : process.StandardOutput.ReadToEndAsync();
+            var errors = needsElevation ? Task.FromResult("") : process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
             string details = await errors;
             await output;
@@ -195,5 +209,21 @@ public partial class MainWindow
             return T("Kurulum işlemi başlatılamadı.");
         }
         finally { mediaMaintenance = false; Pump(); }
+    }
+
+    private static bool IsInstalledInProgramFiles(string script)
+    {
+        var app = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        if (!string.Equals(script, Path.Combine(app, "Kurulum", "YouTubeTools.ps1"), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            string root = Environment.GetFolderPath(folder);
+            if (root.Length != 0 && app.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 }

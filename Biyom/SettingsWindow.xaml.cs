@@ -13,7 +13,7 @@ public partial class SettingsWindow : Window
     private readonly Func<string, bool, Task<string>> maintain;
     private bool working;
     private readonly CancellationTokenSource updateLifetime = new();
-    private Uri? downloadUpdate;
+    private WindowsUpdates.Release? downloadUpdate;
 
     internal void HighlightAttention()
     {
@@ -129,12 +129,12 @@ public partial class SettingsWindow : Window
             var release = await WindowsUpdates.CheckAsync(token);
             if (token.IsCancellationRequested) return;
             if (release is null) UpdateStatus.Text = T("Güncelleme bilgisi henüz yayımlanmadı.");
-            else if (release.Value.Version <= WindowsUpdates.Installed) UpdateStatus.Text = T("Biyom güncel.");
+            else if (release.Version <= WindowsUpdates.Installed) UpdateStatus.Text = T("Biyom güncel.");
             else
             {
-                downloadUpdate = release.Value.Download;
+                downloadUpdate = release;
                 DownloadUpdateButton.Visibility = Visibility.Visible;
-                UpdateStatus.Text = F("{0} sürümü indirilebilir.", release.Value.Version.ToString(3));
+                UpdateStatus.Text = F("{0} sürümü indirilebilir.", release.Version.ToString(3));
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
@@ -144,9 +144,57 @@ public partial class SettingsWindow : Window
         finally { if (!token.IsCancellationRequested) CheckUpdatesButton.IsEnabled = true; }
     }
 
-    private void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e)
     {
-        if (downloadUpdate is not null) OpenLink(downloadUpdate);
+        if (downloadUpdate is not { } release || Owner is not MainWindow main) return;
+        var token = updateLifetime.Token;
+        DownloadUpdateButton.IsEnabled = CheckUpdatesButton.IsEnabled = false;
+        UpdateStatus.Text = T("Güncelleme indiriliyor ve doğrulanıyor…");
+        string? installer = null;
+        try
+        {
+            installer = await WindowsUpdates.DownloadAsync(release, token);
+            token.ThrowIfCancellationRequested();
+            string? directory = WindowsUpdates.InstalledDirectory();
+            if (directory is not null && !main.CanApplyUpdate())
+            {
+                UpdateStatus.Text = T("Açık indirmeleri ve işlemleri bitirdikten sonra yeniden deneyin.");
+                return;
+            }
+
+            var start = new ProcessStartInfo(installer) { UseShellExecute = true, Verb = "runas" };
+            if (directory is not null)
+            {
+                start.ArgumentList.Add("/SILENT");
+                start.ArgumentList.Add("/SP-");
+                start.ArgumentList.Add("/NORESTART");
+                start.ArgumentList.Add("/DIR=" + directory);
+                start.ArgumentList.Add($"/BiyomUpdatePid={Environment.ProcessId}");
+            }
+
+            using var process = Process.Start(start) ?? throw new IOException("Setup could not be started.");
+            installer = null;
+            UpdateStatus.Text = T("Güncelleme kurulumu başlatıldı.");
+            if (directory is not null) main.ExitForUpdate();
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            UpdateStatus.Text = T("Güncelleme iptal edildi.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
+            UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                DownloadStorage.Log(null, ex, "windows-update");
+                UpdateStatus.Text = T("Güncelleme yüklenemedi. Daha sonra yeniden deneyin.");
+            }
+        }
+        finally
+        {
+            if (installer is not null) WindowsUpdates.DeleteDownload(installer);
+            if (!token.IsCancellationRequested) DownloadUpdateButton.IsEnabled = CheckUpdatesButton.IsEnabled = true;
+        }
     }
 
     private void BrowserGuide_Click(object sender, RoutedEventArgs e) => OpenLink(WindowsUpdates.BrowserGuide);
